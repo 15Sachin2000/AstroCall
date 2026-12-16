@@ -66,6 +66,15 @@ class SignalingProtocolTest {
         assertFalse(NetworkUtils.isValidIpv4("10.0.127.0.0.1"))
         assertFalse(NetworkUtils.isValidIpv4(""))
 
+        assertTrue(NetworkUtils.isLocalNetworkIpv4("192.168.1.42"))
+        assertTrue(NetworkUtils.isLocalNetworkIpv4("10.0.2.16"))
+        assertTrue(NetworkUtils.isLocalNetworkIpv4("172.16.5.10"))
+        assertFalse(NetworkUtils.isLocalNetworkIpv4("127.0.0.1"))
+        assertFalse(NetworkUtils.isLocalNetworkIpv4("0.0.0.0"))
+        assertFalse(NetworkUtils.isLocalNetworkIpv4("224.0.0.1"))
+        assertFalse(NetworkUtils.isLocalNetworkIpv4("255.255.255.255"))
+        assertFalse(NetworkUtils.isLocalNetworkIpv4("8.8.8.8"))
+
         val roomId = NetworkUtils.generateRoomId()
         assertTrue(roomId.startsWith("AK-"))
         assertEquals(7, roomId.length)

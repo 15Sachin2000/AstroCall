@@ -15,14 +15,24 @@ export type ParsedDeepLinkResult =
   | { valid: true; invite: DeepLinkInvite }
   | { valid: false; partial: Partial<DeepLinkInvite>; error: string };
 
-function isValidIpv4(ip: string): boolean {
+export function isLocalNetworkIpv4(ip: string): boolean {
   const parts = ip.trim().split('.');
   if (parts.length !== 4) return false;
-  return parts.every(part => {
+  const nums: number[] = [];
+  for (const part of parts) {
     if (!/^\d{1,3}$/.test(part)) return false;
     const n = Number(part);
-    return n >= 0 && n <= 255;
-  });
+    if (n < 0 || n > 255) return false;
+    nums.push(n);
+  }
+  const [a, b] = nums;
+  return (
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254)
+  );
 }
 
 function parseQueryParams(query: string): Record<string, string> {
@@ -96,21 +106,35 @@ export function parseJoinDeepLink(rawUrl: string): ParsedDeepLinkResult | null {
   const params = parseQueryParams(query);
 
   const ip = (params.ip || '').trim();
-  const portRaw = Number.parseInt((params.port || '8888').trim(), 10);
-  const port = Number.isFinite(portRaw) && portRaw >= 1024 && portRaw <= 65535 ? portRaw : 8888;
+  const hasExplicitPort =
+    params.port !== undefined && params.port.trim().length > 0;
+  const rawPortStr = (params.port || '').trim();
+  const portValid =
+    !hasExplicitPort ||
+    (/^\d+$/.test(rawPortStr) &&
+      Number.parseInt(rawPortStr, 10) >= 1024 &&
+      Number.parseInt(rawPortStr, 10) <= 65535);
+  const port = hasExplicitPort && portValid
+    ? Number.parseInt(rawPortStr, 10)
+    : 8888;
   const roomId = (params.room || params.roomId || '').trim().toUpperCase();
   const hostName = (params.host || params.hostName || params.name || '').trim();
+  const ipValid = isLocalNetworkIpv4(ip);
 
-  if (!isValidIpv4(ip) || !roomId) {
+  if (!ipValid || !portValid || !roomId) {
     return {
       valid: false,
       partial: {
-        ip: isValidIpv4(ip) ? ip : '',
+        ip: ipValid ? ip : '',
         port,
         roomId,
         hostName,
       },
-      error: 'Invite link is incomplete — please check the Wi-Fi address and Room Code.',
+      error: !ipValid && ip.length > 0
+        ? 'Invite link must use a local Wi-Fi or Hotspot IP address (e.g., 192.168.x.x).'
+        : !portValid
+        ? 'Invite link has an invalid port (must be between 1024 and 65535).'
+        : 'Invite link is incomplete — please check the Wi-Fi address and Room Code.',
     };
   }
 

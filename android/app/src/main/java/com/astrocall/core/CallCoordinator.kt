@@ -292,6 +292,9 @@ class CallCoordinator private constructor(private val appContext: Context) {
         if (!NetworkUtils.isValidIpv4(cleanIp)) {
             throw IllegalArgumentException("Enter a valid IPv4 address (e.g., 192.168.1.42).")
         }
+        if (!NetworkUtils.isLocalNetworkIpv4(cleanIp)) {
+            throw IllegalArgumentException("Enter a local Wi-Fi or Hotspot IP address (e.g., 192.168.x.x or 10.x.x.x).")
+        }
         if (port !in 1024..65535) {
             throw IllegalArgumentException("Port must be between 1024 and 65535.")
         }

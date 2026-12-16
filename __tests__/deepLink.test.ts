@@ -198,7 +198,36 @@ describe('deepLink utils & store flow', () => {
         hostName: '',
       },
       error:
-        'Invite link is incomplete — please check the Wi-Fi address and Room Code.',
+        'Invite link must use a local Wi-Fi or Hotspot IP address (e.g., 192.168.x.x).',
+    });
+
+    expect(parseJoinDeepLink('astrocall://join?ip=127.0.0.1&room=AB12')).toMatchObject({
+      valid: false,
+      partial: { ip: '', roomId: 'AB12' },
+    });
+
+    expect(parseJoinDeepLink('astrocall://join?ip=8.8.8.8&room=AB12')).toMatchObject({
+      valid: false,
+      partial: { ip: '', roomId: 'AB12' },
+    });
+
+    expect(parseJoinDeepLink('astrocall://join?ip=255.255.255.255&room=AB12')).toMatchObject({
+      valid: false,
+      partial: { ip: '', roomId: 'AB12' },
+    });
+
+    expect(
+      parseJoinDeepLink('astrocall://join?ip=192.168.1.42&port=80&room=AB12'),
+    ).toEqual({
+      valid: false,
+      partial: {
+        ip: '192.168.1.42',
+        port: 8888,
+        roomId: 'AB12',
+        hostName: '',
+      },
+      error:
+        'Invite link has an invalid port (must be between 1024 and 65535).',
     });
 
     expect(parseJoinDeepLink('https://example.com/other')).toBeNull();
@@ -331,5 +360,63 @@ describe('deepLink utils & store flow', () => {
       'AK-7K9M',
       'Android Device',
     );
+  });
+
+  test('malformed invite preserves active Host or joined Client session without tearing down', async () => {
+    // Active Host lobby
+    useCallStore.setState({
+      screen: 'HOST_LOBBY',
+      selectedRole: 'HOST',
+      server: {
+        status: 'LISTENING',
+        ip: '192.168.1.10',
+        port: 8888,
+        roomId: 'AK-1111',
+        hostName: 'Host Phone',
+        nsdRegistered: true,
+      },
+      lastError: null,
+    });
+
+    await useCallStore
+      .getState()
+      .handleIncomingDeepLink('astrocall://join?ip=8.8.8.8&room=BAD');
+
+    expect(AstroCallNative.stopLocalServer).not.toHaveBeenCalled();
+    expect(useCallStore.getState().screen).toBe('HOST_LOBBY');
+    expect(useCallStore.getState().server.status).toBe('LISTENING');
+    expect(useCallStore.getState().lastError?.code).toBe('E_DEEP_LINK_INVALID');
+
+    // Active joined Client on PRE_CALL
+    useCallStore.setState({
+      screen: 'PRE_CALL',
+      selectedRole: 'CLIENT',
+      server: {
+        status: 'STOPPED',
+        ip: '',
+        port: 8888,
+        roomId: '',
+        hostName: '',
+        nsdRegistered: false,
+      },
+      connection: {
+        role: 'CLIENT',
+        status: 'ROOM_JOINED',
+        peerName: 'Pixel 7',
+        peerIp: '192.168.1.42',
+        roomId: 'AK-7K9M',
+        reason: '',
+      },
+      lastError: null,
+    });
+
+    await useCallStore
+      .getState()
+      .handleIncomingDeepLink('astrocall://join?ip=192.168.1.42');
+
+    expect(AstroCallNative.disconnectFromHost).not.toHaveBeenCalled();
+    expect(useCallStore.getState().screen).toBe('PRE_CALL');
+    expect(useCallStore.getState().connection.status).toBe('ROOM_JOINED');
+    expect(useCallStore.getState().lastError?.code).toBe('E_DEEP_LINK_INVALID');
   });
 });

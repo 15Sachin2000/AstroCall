@@ -72,7 +72,12 @@ export const ClientConnectScreen: React.FC = () => {
 
   const handleManualConnect = () => {
     Keyboard.dismiss();
-    const portNum = Number.parseInt(manualPort.trim(), 10) || 8888;
+    const trimmedPort = manualPort.trim();
+    if (trimmedPort && !/^\d+$/.test(trimmedPort)) {
+      connectToHost(manualIp, -1, manualRoomId);
+      return;
+    }
+    const portNum = trimmedPort ? Number.parseInt(trimmedPort, 10) : 8888;
     connectToHost(manualIp, portNum, manualRoomId);
   };
 

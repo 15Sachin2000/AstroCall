@@ -217,7 +217,11 @@ export const useCallStore = create<CallStoreState>((set, get) => {
     showPermissionSheet: reason =>
       set({ permissionSheetVisible: true, permissionSheetReason: reason }),
     hidePermissionSheet: () =>
-      set({ permissionSheetVisible: false, permissionSheetReason: '' }),
+      set({
+        permissionSheetVisible: false,
+        permissionSheetReason: '',
+        pendingInviteAfterPerm: null,
+      }),
 
     hydrateFromNative: async () => {
       await runSafeAction('E_HYDRATE', 'Failed initializing native state', async () => {
@@ -628,21 +632,33 @@ export const useCallStore = create<CallStoreState>((set, get) => {
         return;
       }
 
-      if (state.selectedRole === 'HOST' || state.server.status === 'LISTENING') {
-        await AstroCallNative.stopLocalServer().catch(() => undefined);
-        set({
-          server: initialServer,
-          incomingCall: null,
-        });
-      }
-
       if (!parsed.valid) {
-        await AstroCallNative.stopDiscovery().catch(() => undefined);
+        const hasActiveSession =
+          state.selectedRole === 'HOST' ||
+          state.server.status === 'LISTENING' ||
+          state.connection.status !== 'DISCONNECTED';
+
+        if (hasActiveSession) {
+          set({
+            lastError: {
+              code: 'E_DEEP_LINK_INVALID',
+              message: parsed.error,
+              recoverable: true,
+            },
+          });
+          return;
+        }
+
+        if (state.isDiscovering) {
+          await AstroCallNative.stopDiscovery().catch(() => undefined);
+        }
         set({
           selectedRole: 'CLIENT',
           screen: 'CLIENT_CONNECT',
           isDiscovering: false,
-          discoveredHosts: [],
+          call: state.call.state === 'ENDED' ? initialCall : state.call,
+          lastCallDurationSec:
+            state.call.state === 'ENDED' ? 0 : state.lastCallDurationSec,
           invitePrefill: parsed.partial,
           pendingInviteAfterPerm: null,
           lastError: {
@@ -654,6 +670,14 @@ export const useCallStore = create<CallStoreState>((set, get) => {
         return;
       }
 
+      if (state.selectedRole === 'HOST' || state.server.status === 'LISTENING') {
+        await AstroCallNative.stopLocalServer().catch(() => undefined);
+        set({
+          server: initialServer,
+          incomingCall: null,
+        });
+      }
+
       const { invite } = parsed;
       const curConn = get().connection;
       if (
@@ -661,13 +685,16 @@ export const useCallStore = create<CallStoreState>((set, get) => {
         curConn.peerIp === invite.ip &&
         curConn.roomId === invite.roomId
       ) {
-        set({
+        set(cur => ({
           selectedRole: 'CLIENT',
           screen: 'PRE_CALL',
+          call: cur.call.state === 'ENDED' ? initialCall : cur.call,
+          lastCallDurationSec:
+            cur.call.state === 'ENDED' ? 0 : cur.lastCallDurationSec,
           invitePrefill: invite,
           pendingInviteAfterPerm: null,
           lastError: null,
-        });
+        }));
         return;
       }
 
@@ -677,15 +704,18 @@ export const useCallStore = create<CallStoreState>((set, get) => {
       await AstroCallNative.stopDiscovery().catch(() => undefined);
 
       const perms = await AstroCallNative.checkPermissions().catch(() => get().permissions);
-      set({
+      set(cur => ({
         selectedRole: 'CLIENT',
         screen: 'CLIENT_CONNECT',
         isDiscovering: false,
         discoveredHosts: [],
+        call: cur.call.state === 'ENDED' ? initialCall : cur.call,
+        lastCallDurationSec:
+          cur.call.state === 'ENDED' ? 0 : cur.lastCallDurationSec,
         invitePrefill: invite,
         permissions: perms,
         lastError: null,
-      });
+      }));
 
       if (!perms.allCoreGranted) {
         set({

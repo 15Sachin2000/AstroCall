@@ -31,6 +31,19 @@ object NetworkUtils {
 
     fun isValidIpv4(ip: String): Boolean = ipv4Regex.matches(ip.trim())
 
+    fun isLocalNetworkIpv4(ip: String): Boolean {
+        val clean = ip.trim()
+        if (!isValidIpv4(clean)) return false
+        val parts = clean.split('.')
+        val a = parts.getOrNull(0)?.toIntOrNull() ?: return false
+        val b = parts.getOrNull(1)?.toIntOrNull() ?: return false
+        return a == 10 ||
+            (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) ||
+            (a == 100 && b in 64..127) ||
+            (a == 169 && b == 254)
+    }
+
     fun normalizeRoomId(raw: String): String = raw.trim().uppercase()
 
     fun getLocalNetworkStatus(context: Context): NetworkStatus {

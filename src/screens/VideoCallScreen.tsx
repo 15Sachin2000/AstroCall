@@ -286,7 +286,7 @@ export const VideoCallScreen: React.FC = () => {
         onSwapPress={handleSwapPip}
       />
 
-      {hudVisible || isReconnecting ? (
+      {hudVisible || isReconnecting || Boolean(lastError) ? (
         <View
           pointerEvents="box-none"
           style={[styles.topHud, { top: insets.top + 12 }]}>
@@ -358,7 +358,7 @@ export const VideoCallScreen: React.FC = () => {
         />
       ) : null}
 
-      {hudVisible || isReconnecting ? (
+      {hudVisible || isReconnecting || Boolean(lastError) ? (
         <View
           style={[
             styles.bottomDockWrap,

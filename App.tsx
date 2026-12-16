@@ -46,9 +46,11 @@ function AppRoot() {
         refreshPermissions()
           .then(updated => {
             if (updated.allCoreGranted) {
-              hidePermissionSheet();
-              resumePendingInviteIfReady().catch(() => undefined);
+              return resumePendingInviteIfReady()
+                .catch(() => undefined)
+                .finally(() => hidePermissionSheet());
             }
+            return undefined;
           })
           .catch(() => undefined);
       }
