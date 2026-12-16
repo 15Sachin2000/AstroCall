@@ -1,0 +1,1066 @@
+package com.astrocall.core
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import com.astrocall.audio.CallAudioManager
+import com.astrocall.discovery.NsdDiscoveryManager
+import com.astrocall.service.CallForegroundService
+import com.astrocall.signaling.LocalSignalingClient
+import com.astrocall.signaling.LocalSignalingServer
+import com.astrocall.signaling.SignalMessage
+import com.astrocall.webrtc.WebRtcEngine
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.WritableMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.webrtc.IceCandidate
+import org.webrtc.PeerConnection
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicBoolean
+
+class CallCoordinator private constructor(private val appContext: Context) {
+
+    interface EventSink {
+        fun onServerStateChanged(state: ServerState)
+        fun onHostDiscovered(host: DiscoveredHost)
+        fun onHostLost(serviceName: String)
+        fun onConnectionStateChanged(state: ConnectionState)
+        fun onIncomingCall(info: IncomingCallInfo)
+        fun onCallStateChanged(snapshot: CallStateSnapshot)
+        fun onRemoteMediaStateChanged(state: RemoteMediaState)
+        fun onAudioRouteChanged(state: AudioRouteState)
+        fun onNetworkStatusChanged(status: NetworkStatus)
+        fun onCallError(code: String, message: String, recoverable: Boolean)
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val stateLock = Any()
+    private val sinks = CopyOnWriteArraySet<EventSink>()
+    private val clientId = UUID.randomUUID().toString()
+    private val cleaningUpCall = AtomicBoolean(false)
+
+    // Current snapshot state
+    @Volatile private var role: Role = Role.NONE
+    @Volatile private var serverState: ServerState = ServerState()
+    @Volatile private var connectionState: ConnectionState = ConnectionState()
+    @Volatile private var callSnapshot: CallStateSnapshot = CallStateSnapshot()
+    @Volatile private var remoteMediaState: RemoteMediaState = RemoteMediaState()
+    @Volatile private var networkStatus: NetworkStatus = NetworkUtils.getLocalNetworkStatus(appContext)
+
+    // Client target remembered for auto-reconnect
+    private var targetHostIp: String = ""
+    private var targetHostPort: Int = 8888
+    private var targetRoomId: String = ""
+    private var localDisplayName: String = Build.MODEL ?: "Android Device"
+
+    // Subsystems
+    private var signalingServer: LocalSignalingServer? = null
+    private val signalingClient = LocalSignalingClient(ClientListener())
+    private val nsdManager = NsdDiscoveryManager(appContext, NsdListener())
+    private val webRtcEngine = WebRtcEngine(appContext, RtcListener())
+    private val audioManager = CallAudioManager(appContext, AudioListener())
+    private val networkMonitor = NetworkMonitor(appContext) { status ->
+        handleNetworkChanged(status)
+    }
+
+    private var ringTimeoutJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var reconnectDeadlineJob: Job? = null
+    private var awaitingIceRestartOffer = false
+    private var isAppInForeground = true
+
+    init {
+        networkMonitor.start()
+        mainHandler.post {
+            try {
+                ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+                    override fun onStart(owner: LifecycleOwner) {
+                        isAppInForeground = true
+                        networkMonitor.notifyCurrent()
+                    }
+
+                    override fun onStop(owner: LifecycleOwner) {
+                        isAppInForeground = false
+                    }
+                })
+            } catch (e: Exception) {
+                Log.w(TAG, "Lifecycle observer warning: ${e.message}")
+            }
+        }
+    }
+
+    fun registerSink(sink: EventSink) {
+        sinks.add(sink)
+    }
+
+    fun unregisterSink(sink: EventSink) {
+        sinks.remove(sink)
+    }
+
+    fun getNetworkStatus(): NetworkStatus {
+        networkStatus = NetworkUtils.getLocalNetworkStatus(appContext)
+        return networkStatus
+    }
+
+    fun checkPermissions(): PermissionStatus {
+        val cam = hasPermission(Manifest.permission.CAMERA)
+        val mic = hasPermission(Manifest.permission.RECORD_AUDIO)
+        val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            true
+        }
+        val bt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            true
+        }
+        return PermissionStatus(
+            camera = if (cam) "GRANTED" else "DENIED",
+            microphone = if (mic) "GRANTED" else "DENIED",
+            notifications = if (notif) "GRANTED" else "DENIED",
+            bluetooth = if (bt) "GRANTED" else "DENIED",
+            allCoreGranted = cam && mic,
+        )
+    }
+
+    fun openAppSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", appContext.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        appContext.startActivity(intent)
+    }
+
+    fun openWifiSettings() {
+        val intent = Intent(Settings.ACTION_WIFI_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        appContext.startActivity(intent)
+    }
+
+    fun getSystemSnapshotMap(): WritableMap = Arguments.createMap().apply {
+        val audio = audioManager.getCurrentState()
+        putString("role", role.name)
+        putString("serverStatus", serverState.status.name)
+        putString("serverIp", serverState.ip)
+        putInt("serverPort", serverState.port)
+        putString("roomId", serverState.roomId.ifBlank { connectionState.roomId })
+        putString("hostName", serverState.hostName.ifBlank { localDisplayName })
+        putBoolean("nsdRegistered", serverState.nsdRegistered)
+        putString("connectionStatus", connectionState.status.name)
+        putString("peerName", connectionState.peerName)
+        putString("peerIp", connectionState.peerIp)
+        putString("callState", callSnapshot.state.name)
+        putString("callId", callSnapshot.callId)
+        putBoolean("isMicEnabled", callSnapshot.isMicEnabled)
+        putBoolean("isCameraEnabled", callSnapshot.isCameraEnabled)
+        putString("cameraFacing", callSnapshot.cameraFacing)
+        putString("currentAudioRoute", audio.currentRoute.name)
+        putArray("availableAudioRoutes", audio.availableRoutes.map { it.name }.toWritableArray())
+        putBoolean("remoteMicEnabled", remoteMediaState.micEnabled)
+        putBoolean("remoteCameraEnabled", remoteMediaState.cameraEnabled)
+        putString("deviceModel", Build.MODEL ?: "Android Device")
+    }
+
+    // ---- HOST SERVER ----
+
+    fun startLocalServer(hostName: String, preferredPort: Int): ServerState {
+        val status = getNetworkStatus()
+        if (!status.isLocalReady) {
+            throw IllegalStateException("Connect to a Wi-Fi network or enable Mobile Hotspot first.")
+        }
+
+        stopLocalServerInternal()
+        disconnectFromHostInternal()
+
+        val safeName = hostName.trim().ifBlank { Build.MODEL ?: "Host" }
+        val roomId = NetworkUtils.generateRoomId()
+        val port = if (preferredPort in 1024..65535) preferredPort else 8888
+
+        synchronized(stateLock) {
+            role = Role.HOST
+            localDisplayName = safeName
+            updateServerState(
+                ServerState(
+                    status = ServerStatus.STARTING,
+                    ip = status.localIp,
+                    port = port,
+                    roomId = roomId,
+                    hostName = safeName,
+                )
+            )
+            updateConnectionState(
+                ConnectionState(role = Role.HOST, status = ConnectionStatus.DISCONNECTED, roomId = roomId)
+            )
+        }
+
+        val server = LocalSignalingServer(safeName, roomId, ServerListener())
+        signalingServer = server
+        val boundPort = server.start(port)
+            ?: throw IllegalStateException(serverState.error ?: "Unable to start local signaling server")
+
+        synchronized(stateLock) {
+            updateServerState(
+                serverState.copy(
+                    status = ServerStatus.LISTENING,
+                    ip = status.localIp,
+                    port = boundPort,
+                    roomId = roomId,
+                    hostName = safeName,
+                    error = null,
+                )
+            )
+        }
+
+        nsdManager.registerHostService(safeName, status.localIp, boundPort, roomId)
+        return serverState
+    }
+
+    fun stopLocalServer() {
+        stopLocalServerInternal()
+    }
+
+    private fun stopLocalServerInternal() {
+        cleanupCallInternal(sendSignalReason = "SERVER_STOPPED", endReason = "Host stopped server", keepConnection = false)
+        nsdManager.unregisterHostService()
+        signalingServer?.stop()
+        signalingServer = null
+        synchronized(stateLock) {
+            if (role == Role.HOST) role = Role.NONE
+            updateServerState(ServerState(status = ServerStatus.STOPPED))
+            updateConnectionState(ConnectionState())
+            updateCallState(CallStateSnapshot())
+        }
+    }
+
+    // ---- CLIENT DISCOVERY & CONNECTION ----
+
+    fun startDiscovery() {
+        nsdManager.startDiscovery()
+    }
+
+    fun stopDiscovery() {
+        nsdManager.stopDiscovery()
+    }
+
+    fun connectToHost(ip: String, port: Int, roomId: String, clientName: String) {
+        val cleanIp = ip.trim()
+        val cleanRoom = NetworkUtils.normalizeRoomId(roomId)
+        val cleanName = clientName.trim().ifBlank { Build.MODEL ?: "Client" }
+
+        if (!NetworkUtils.isValidIpv4(cleanIp)) {
+            throw IllegalArgumentException("Enter a valid IPv4 address (e.g., 192.168.1.42).")
+        }
+        if (port !in 1024..65535) {
+            throw IllegalArgumentException("Port must be between 1024 and 65535.")
+        }
+        if (cleanRoom.isBlank()) {
+            throw IllegalArgumentException("Enter the Host's Room Code.")
+        }
+
+        stopLocalServerInternal()
+        nsdManager.stopDiscovery()
+
+        synchronized(stateLock) {
+            role = Role.CLIENT
+            targetHostIp = cleanIp
+            targetHostPort = port
+            targetRoomId = cleanRoom
+            localDisplayName = cleanName
+            updateConnectionState(
+                ConnectionState(
+                    role = Role.CLIENT,
+                    status = ConnectionStatus.CONNECTING,
+                    peerIp = cleanIp,
+                    roomId = cleanRoom,
+                )
+            )
+        }
+
+        signalingClient.connect(cleanIp, port, cleanRoom, clientId, cleanName)
+    }
+
+    fun disconnectFromHost() {
+        disconnectFromHostInternal()
+    }
+
+    private fun disconnectFromHostInternal() {
+        cancelReconnectJobs()
+        cleanupCallInternal(sendSignalReason = "DISCONNECTED", endReason = "Disconnected from Host", keepConnection = false)
+        signalingClient.disconnect(intentional = true)
+        webRtcEngine.stopLocalPreviewIfNotInCall()
+        synchronized(stateLock) {
+            if (role == Role.CLIENT) role = Role.NONE
+            targetHostIp = ""
+            targetRoomId = ""
+            updateConnectionState(ConnectionState())
+            updateCallState(CallStateSnapshot())
+        }
+    }
+
+    // ---- CALL LIFECYCLE ----
+
+    fun startLocalPreview() {
+        if (!checkPermissions().allCoreGranted) {
+            throw SecurityException("Camera and microphone permissions are required.")
+        }
+        webRtcEngine.startLocalPreviewOnly()
+    }
+
+    fun stopLocalPreview() {
+        webRtcEngine.stopLocalPreviewIfNotInCall()
+    }
+
+    fun startVideoCall(): String {
+        if (!checkPermissions().allCoreGranted) {
+            throw SecurityException("Grant Camera and Microphone permissions before placing a call.")
+        }
+        synchronized(stateLock) {
+            if (role != Role.CLIENT || connectionState.status != ConnectionStatus.ROOM_JOINED) {
+                throw IllegalStateException("Connect to a Host room before starting a video call.")
+            }
+            if (callSnapshot.state != CallState.IDLE && callSnapshot.state != CallState.ENDED) {
+                throw IllegalStateException("A call is already in progress.")
+            }
+        }
+
+        val callId = UUID.randomUUID().toString()
+        synchronized(stateLock) {
+            remoteMediaState = RemoteMediaState(micEnabled = true, cameraEnabled = true)
+            updateCallState(
+                CallStateSnapshot(
+                    state = CallState.OUTGOING_RINGING,
+                    callId = callId,
+                    peerName = connectionState.peerName,
+                    isMicEnabled = true,
+                    isCameraEnabled = true,
+                    cameraFacing = "front",
+                )
+            )
+        }
+        emitRemoteMediaState()
+        webRtcEngine.startLocalPreviewOnly()
+
+        val sent = signalingClient.send(SignalMessage.CallRequest(callId, localDisplayName))
+        if (!sent) {
+            cleanupCallInternal(sendSignalReason = null, endReason = "Unable to reach Host", keepConnection = true)
+            throw IllegalStateException("Lost connection to Host while placing call.")
+        }
+
+        startRingTimeout(callId)
+        return callId
+    }
+
+    fun acceptCall() {
+        if (!checkPermissions().allCoreGranted) {
+            rejectCall("PERMISSION_DENIED")
+            throw SecurityException("Grant Camera and Microphone permissions to answer video calls.")
+        }
+
+        val currentCallId: String
+        val peerName: String
+        synchronized(stateLock) {
+            if (role != Role.HOST || callSnapshot.state != CallState.INCOMING_RINGING) {
+                throw IllegalStateException("No incoming call to accept.")
+            }
+            currentCallId = callSnapshot.callId
+            peerName = callSnapshot.peerName
+        }
+
+        ringTimeoutJob?.cancel()
+        audioManager.stopIncomingRing()
+
+        synchronized(stateLock) {
+            updateCallState(callSnapshot.copy(state = CallState.CONNECTING_MEDIA, endReason = null))
+        }
+
+        audioManager.startCallAudio()
+        if (isAppInForeground) {
+            CallForegroundService.start(appContext, "AstroCall Video Call", "In call with $peerName")
+        }
+
+        val prepared = webRtcEngine.prepareCallSession(
+            micEnabled = callSnapshot.isMicEnabled,
+            cameraEnabled = callSnapshot.isCameraEnabled,
+        )
+        if (!prepared) {
+            rejectCall("MEDIA_INIT_FAILED")
+            throw IllegalStateException("Failed initializing camera/audio for call.")
+        }
+
+        sendActiveSignal(SignalMessage.CallAccept(currentCallId))
+    }
+
+    fun rejectCall(reason: String = "USER_DECLINED") {
+        val currentCallId: String
+        synchronized(stateLock) {
+            if (callSnapshot.state != CallState.INCOMING_RINGING) return
+            currentCallId = callSnapshot.callId
+        }
+        ringTimeoutJob?.cancel()
+        audioManager.stopIncomingRing()
+        sendActiveSignal(SignalMessage.CallReject(currentCallId, reason))
+        synchronized(stateLock) {
+            updateCallState(CallStateSnapshot(state = CallState.IDLE))
+        }
+    }
+
+    fun cancelCall() {
+        val currentCallId: String
+        synchronized(stateLock) {
+            if (callSnapshot.state != CallState.OUTGOING_RINGING) return
+            currentCallId = callSnapshot.callId
+        }
+        ringTimeoutJob?.cancel()
+        sendActiveSignal(SignalMessage.CallCancel(currentCallId))
+        webRtcEngine.stopLocalPreviewIfNotInCall()
+        synchronized(stateLock) {
+            updateCallState(CallStateSnapshot(state = CallState.IDLE))
+        }
+    }
+
+    fun endCall() {
+        cleanupCallInternal(sendSignalReason = "HANGUP", endReason = "Call ended", keepConnection = true)
+    }
+
+    fun endCallFromNotification() {
+        endCall()
+    }
+
+    fun onAppTaskRemoved() {
+        cleanupCallInternal(sendSignalReason = "APP_TERMINATED", endReason = "App closed", keepConnection = false)
+        nsdManager.unregisterHostService()
+        nsdManager.stopDiscovery()
+        signalingServer?.stop()
+        signalingClient.disconnect(intentional = true)
+    }
+
+    // ---- MEDIA CONTROLS ----
+
+    fun switchCamera(onComplete: (String?, String?) -> Unit) {
+        webRtcEngine.switchCamera { facing, err ->
+            if (facing != null) {
+                synchronized(stateLock) {
+                    updateCallState(callSnapshot.copy(cameraFacing = facing))
+                }
+            }
+            onComplete(facing, err)
+        }
+    }
+
+    fun toggleMicrophone(): Boolean {
+        val enabled = webRtcEngine.toggleMicrophone()
+        synchronized(stateLock) {
+            updateCallState(callSnapshot.copy(isMicEnabled = enabled))
+        }
+        val callId = callSnapshot.callId
+        if (callId.isNotEmpty()) {
+            sendActiveSignal(
+                SignalMessage.MediaStateUpdate(callId, enabled, callSnapshot.isCameraEnabled)
+            )
+        }
+        return enabled
+    }
+
+    fun toggleCamera(): Boolean {
+        val enabled = webRtcEngine.toggleCamera()
+        synchronized(stateLock) {
+            updateCallState(callSnapshot.copy(isCameraEnabled = enabled))
+        }
+        val callId = callSnapshot.callId
+        if (callId.isNotEmpty()) {
+            sendActiveSignal(
+                SignalMessage.MediaStateUpdate(callId, callSnapshot.isMicEnabled, enabled)
+            )
+        }
+        return enabled
+    }
+
+    fun setAudioRoute(routeStr: String): String {
+        val route = try {
+            AudioRoute.valueOf(routeStr.uppercase())
+        } catch (_: Exception) {
+            AudioRoute.SPEAKER
+        }
+        return audioManager.setAudioRoute(route).name
+    }
+
+    // ---- INTERNAL EVENT HANDLERS ----
+
+    private inner class ServerListener : LocalSignalingServer.Listener {
+        override fun onServerStarted(boundPort: Int) = Unit
+
+        override fun onServerFailed(error: String) {
+            synchronized(stateLock) {
+                updateServerState(serverState.copy(status = ServerStatus.ERROR, error = error))
+            }
+            emitError("E_SERVER_START", error, recoverable = true)
+        }
+
+        override fun onClientJoined(clientName: String, clientIp: String, reconnected: Boolean) {
+            cancelReconnectJobs()
+            synchronized(stateLock) {
+                updateConnectionState(
+                    ConnectionState(
+                        role = Role.HOST,
+                        status = ConnectionStatus.ROOM_JOINED,
+                        peerName = clientName,
+                        peerIp = clientIp,
+                        roomId = serverState.roomId,
+                    )
+                )
+            }
+            if (reconnected) {
+                Log.i(TAG, "Client $clientName reconnected over signaling")
+            }
+        }
+
+        override fun onClientDisconnected(reason: String) {
+            synchronized(stateLock) {
+                if (callSnapshot.state in listOf(CallState.IN_CALL, CallState.CONNECTING_MEDIA, CallState.RECONNECTING)) {
+                    enterReconnectingState("Peer connection interrupted")
+                } else {
+                    if (callSnapshot.state == CallState.INCOMING_RINGING) {
+                        ringTimeoutJob?.cancel()
+                        audioManager.stopIncomingRing()
+                        updateCallState(CallStateSnapshot(state = CallState.IDLE))
+                    }
+                    updateConnectionState(
+                        connectionState.copy(
+                            status = ConnectionStatus.DISCONNECTED,
+                            peerName = "",
+                            peerIp = "",
+                            reason = reason,
+                        )
+                    )
+                }
+            }
+        }
+
+        override fun onSignalMessage(message: SignalMessage) {
+            handleIncomingSignal(message)
+        }
+    }
+
+    private inner class ClientListener : LocalSignalingClient.Listener {
+        override fun onConnectedToRoom(hostName: String, roomId: String) {
+            val wasReconnecting = callSnapshot.state == CallState.RECONNECTING
+            cancelReconnectJobs()
+            synchronized(stateLock) {
+                updateConnectionState(
+                    ConnectionState(
+                        role = Role.CLIENT,
+                        status = ConnectionStatus.ROOM_JOINED,
+                        peerName = hostName,
+                        peerIp = targetHostIp,
+                        roomId = roomId,
+                    )
+                )
+            }
+            if (wasReconnecting && callSnapshot.callId.isNotEmpty()) {
+                Log.i(TAG, "Client signaling restored mid-call; triggering ICE restart")
+                awaitingIceRestartOffer = true
+                webRtcEngine.createOffer(isIceRestart = true)
+            }
+        }
+
+        override fun onJoinRejected(reason: String, message: String) {
+            cancelReconnectJobs()
+            synchronized(stateLock) {
+                updateConnectionState(
+                    ConnectionState(
+                        role = Role.CLIENT,
+                        status = ConnectionStatus.FAILED,
+                        peerIp = targetHostIp,
+                        roomId = targetRoomId,
+                        reason = message,
+                    )
+                )
+            }
+            emitError("E_JOIN_$reason", message, recoverable = true)
+        }
+
+        override fun onDisconnected(reason: String, unexpected: Boolean) {
+            if (!unexpected) return
+            val activeCall = callSnapshot.state in listOf(
+                CallState.IN_CALL,
+                CallState.CONNECTING_MEDIA,
+                CallState.RECONNECTING,
+            )
+            if (activeCall) {
+                enterReconnectingState("Connection lost — reconnecting...")
+                scheduleClientAutoReconnect()
+            } else if (callSnapshot.state == CallState.OUTGOING_RINGING) {
+                cleanupCallInternal(sendSignalReason = null, endReason = "Host disconnected", keepConnection = false)
+                synchronized(stateLock) {
+                    updateConnectionState(
+                        connectionState.copy(status = ConnectionStatus.FAILED, reason = reason)
+                    )
+                }
+            } else {
+                synchronized(stateLock) {
+                    updateConnectionState(
+                        connectionState.copy(status = ConnectionStatus.FAILED, reason = reason)
+                    )
+                }
+                emitError("E_WS_DISCONNECTED", reason, recoverable = true)
+            }
+        }
+
+        override fun onSignalMessage(message: SignalMessage) {
+            handleIncomingSignal(message)
+        }
+    }
+
+    private inner class NsdListener : NsdDiscoveryManager.Listener {
+        override fun onRegistrationChanged(registered: Boolean) {
+            synchronized(stateLock) {
+                updateServerState(serverState.copy(nsdRegistered = registered))
+            }
+        }
+
+        override fun onHostDiscovered(host: DiscoveredHost) {
+            sinks.forEach { it.onHostDiscovered(host) }
+        }
+
+        override fun onHostLost(serviceName: String) {
+            sinks.forEach { it.onHostLost(serviceName) }
+        }
+
+        override fun onDiscoveryError(message: String) {
+            emitError("E_NSD_DISCOVERY", message, recoverable = true)
+        }
+    }
+
+    private inner class RtcListener : WebRtcEngine.Listener {
+        override fun onLocalIceCandidate(candidate: IceCandidate) {
+            val callId = callSnapshot.callId
+            if (callId.isEmpty()) return
+            sendActiveSignal(
+                SignalMessage.IceCandidateMsg(
+                    callId = callId,
+                    sdpMid = candidate.sdpMid ?: "0",
+                    sdpMLineIndex = candidate.sdpMLineIndex,
+                    candidate = candidate.sdp,
+                )
+            )
+        }
+
+        override fun onIceConnectionStateChanged(state: PeerConnection.IceConnectionState) {
+            when (state) {
+                PeerConnection.IceConnectionState.CONNECTED,
+                PeerConnection.IceConnectionState.COMPLETED -> {
+                    cancelReconnectJobs()
+                    synchronized(stateLock) {
+                        if (callSnapshot.state == CallState.CONNECTING_MEDIA ||
+                            callSnapshot.state == CallState.RECONNECTING
+                        ) {
+                            updateCallState(
+                                callSnapshot.copy(
+                                    state = CallState.IN_CALL,
+                                    reconnectDeadlineMs = null,
+                                    endReason = null,
+                                )
+                            )
+                        }
+                    }
+                }
+                PeerConnection.IceConnectionState.DISCONNECTED -> {
+                    if (callSnapshot.state == CallState.IN_CALL) {
+                        enterReconnectingState("Network unstable — restoring video...")
+                        if (role == Role.CLIENT && connectionState.status != ConnectionStatus.ROOM_JOINED) {
+                            scheduleClientAutoReconnect()
+                        } else if (role == Role.CLIENT) {
+                            webRtcEngine.createOffer(isIceRestart = true)
+                        }
+                    }
+                }
+                PeerConnection.IceConnectionState.FAILED -> {
+                    if (callSnapshot.state == CallState.IN_CALL || callSnapshot.state == CallState.CONNECTING_MEDIA) {
+                        enterReconnectingState("Media path dropped — attempting ICE restart...")
+                        if (role == Role.CLIENT) {
+                            if (connectionState.status == ConnectionStatus.ROOM_JOINED) {
+                                webRtcEngine.createOffer(isIceRestart = true)
+                            } else {
+                                scheduleClientAutoReconnect()
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+
+        override fun onLocalOfferCreated(sdp: String, isIceRestart: Boolean) {
+            val callId = callSnapshot.callId
+            if (callId.isEmpty()) return
+            awaitingIceRestartOffer = false
+            sendActiveSignal(SignalMessage.SdpOffer(callId, sdp, isIceRestart))
+        }
+
+        override fun onLocalAnswerCreated(sdp: String) {
+            val callId = callSnapshot.callId
+            if (callId.isEmpty()) return
+            sendActiveSignal(SignalMessage.SdpAnswer(callId, sdp))
+        }
+
+        override fun onWebRtcError(message: String) {
+            emitError("E_WEBRTC", message, recoverable = true)
+        }
+    }
+
+    private inner class AudioListener : CallAudioManager.Listener {
+        override fun onAudioRouteStateChanged(state: AudioRouteState) {
+            sinks.forEach { it.onAudioRouteChanged(state) }
+        }
+
+        override fun onAudioFocusInterruption(interrupted: Boolean) {
+            webRtcEngine.setMicrophoneMutedBySystem(interrupted)
+        }
+    }
+
+    private fun handleIncomingSignal(msg: SignalMessage) {
+        when (msg) {
+            is SignalMessage.CallRequest -> {
+                synchronized(stateLock) {
+                    if (role != Role.HOST) return
+                    if (callSnapshot.state != CallState.IDLE && callSnapshot.state != CallState.ENDED) {
+                        sendActiveSignal(SignalMessage.CallReject(msg.callId, "BUSY"))
+                        return
+                    }
+                    remoteMediaState = RemoteMediaState(micEnabled = true, cameraEnabled = true)
+                    updateCallState(
+                        CallStateSnapshot(
+                            state = CallState.INCOMING_RINGING,
+                            callId = msg.callId,
+                            peerName = msg.callerName,
+                            isMicEnabled = true,
+                            isCameraEnabled = true,
+                            cameraFacing = "front",
+                        )
+                    )
+                }
+                emitRemoteMediaState()
+                audioManager.startIncomingRing()
+                startRingTimeout(msg.callId)
+                val incoming = IncomingCallInfo(
+                    callId = msg.callId,
+                    callerName = msg.callerName,
+                    callerIp = connectionState.peerIp,
+                    roomId = serverState.roomId,
+                )
+                sinks.forEach { it.onIncomingCall(incoming) }
+            }
+
+            is SignalMessage.CallAccept -> {
+                synchronized(stateLock) {
+                    if (role != Role.CLIENT ||
+                        callSnapshot.state != CallState.OUTGOING_RINGING ||
+                        callSnapshot.callId != msg.callId
+                    ) {
+                        return
+                    }
+                    updateCallState(callSnapshot.copy(state = CallState.CONNECTING_MEDIA, endReason = null))
+                }
+                ringTimeoutJob?.cancel()
+                audioManager.startCallAudio()
+                if (isAppInForeground) {
+                    CallForegroundService.start(
+                        appContext,
+                        "AstroCall Video Call",
+                        "In call with ${connectionState.peerName}",
+                    )
+                }
+                val prepared = webRtcEngine.prepareCallSession(
+                    micEnabled = callSnapshot.isMicEnabled,
+                    cameraEnabled = callSnapshot.isCameraEnabled,
+                )
+                if (prepared) {
+                    webRtcEngine.createOffer(isIceRestart = false)
+                } else {
+                    cleanupCallInternal("MEDIA_INIT_FAILED", "Unable to initialize media", keepConnection = true)
+                }
+            }
+
+            is SignalMessage.CallReject -> {
+                synchronized(stateLock) {
+                    if (callSnapshot.callId != msg.callId || callSnapshot.state != CallState.OUTGOING_RINGING) {
+                        return
+                    }
+                }
+                ringTimeoutJob?.cancel()
+                webRtcEngine.stopLocalPreviewIfNotInCall()
+                val text = if (msg.reason == "BUSY") "Host is busy on another call" else "Host declined the call"
+                synchronized(stateLock) {
+                    updateCallState(CallStateSnapshot(state = CallState.ENDED, callId = msg.callId, peerName = connectionState.peerName, endReason = text))
+                }
+            }
+
+            is SignalMessage.CallCancel -> {
+                synchronized(stateLock) {
+                    if (callSnapshot.callId != msg.callId || callSnapshot.state != CallState.INCOMING_RINGING) {
+                        return
+                    }
+                    ringTimeoutJob?.cancel()
+                    audioManager.stopIncomingRing()
+                    updateCallState(CallStateSnapshot(state = CallState.IDLE))
+                }
+            }
+
+            is SignalMessage.SdpOffer -> {
+                if (callSnapshot.callId != msg.callId) return
+                webRtcEngine.handleRemoteOfferAndCreateAnswer(msg.sdp)
+            }
+
+            is SignalMessage.SdpAnswer -> {
+                if (callSnapshot.callId != msg.callId) return
+                webRtcEngine.handleRemoteAnswer(msg.sdp)
+            }
+
+            is SignalMessage.IceCandidateMsg -> {
+                if (callSnapshot.callId != msg.callId) return
+                webRtcEngine.addRemoteIceCandidate(msg.sdpMid, msg.sdpMLineIndex, msg.candidate)
+            }
+
+            is SignalMessage.MediaStateUpdate -> {
+                if (callSnapshot.callId != msg.callId) return
+                remoteMediaState = RemoteMediaState(
+                    micEnabled = msg.micEnabled,
+                    cameraEnabled = msg.cameraEnabled,
+                )
+                emitRemoteMediaState()
+            }
+
+            is SignalMessage.CallEnd -> {
+                if (callSnapshot.callId.isNotEmpty() && callSnapshot.callId != msg.callId) return
+                val readable = when (msg.reason) {
+                    "TIMEOUT" -> "No answer"
+                    "SERVER_STOPPED" -> "Host closed the room"
+                    "APP_TERMINATED" -> "Peer closed the app"
+                    "NETWORK_LOST" -> "Peer lost network connection"
+                    else -> "${connectionState.peerName.ifBlank { "Peer" }} ended the call"
+                }
+                cleanupCallInternal(sendSignalReason = null, endReason = readable, keepConnection = true)
+            }
+
+            else -> Unit
+        }
+    }
+
+    private fun handleNetworkChanged(status: NetworkStatus) {
+        networkStatus = status
+        sinks.forEach { it.onNetworkStatusChanged(status) }
+
+        if (role == Role.CLIENT &&
+            callSnapshot.state == CallState.RECONNECTING &&
+            status.isLocalReady &&
+            connectionState.status != ConnectionStatus.ROOM_JOINED
+        ) {
+            scheduleClientAutoReconnect(immediate = true)
+        }
+    }
+
+    private fun startRingTimeout(callId: String) {
+        ringTimeoutJob?.cancel()
+        ringTimeoutJob = scope.launch {
+            delay(45_000L)
+            synchronized(stateLock) {
+                if (callSnapshot.callId != callId) return@launch
+                if (callSnapshot.state != CallState.OUTGOING_RINGING &&
+                    callSnapshot.state != CallState.INCOMING_RINGING
+                ) {
+                    return@launch
+                }
+            }
+            audioManager.stopIncomingRing()
+            if (role == Role.CLIENT) {
+                sendActiveSignal(SignalMessage.CallCancel(callId))
+            } else {
+                sendActiveSignal(SignalMessage.CallReject(callId, "TIMEOUT"))
+            }
+            webRtcEngine.stopLocalPreviewIfNotInCall()
+            synchronized(stateLock) {
+                updateCallState(
+                    CallStateSnapshot(
+                        state = CallState.ENDED,
+                        callId = callId,
+                        peerName = connectionState.peerName,
+                        endReason = "No answer",
+                    )
+                )
+            }
+        }
+    }
+
+    private fun enterReconnectingState(reason: String) {
+        val deadline = System.currentTimeMillis() + RECONNECT_GRACE_MS
+        synchronized(stateLock) {
+            if (callSnapshot.state == CallState.RECONNECTING) return
+            updateCallState(
+                callSnapshot.copy(
+                    state = CallState.RECONNECTING,
+                    reconnectDeadlineMs = deadline,
+                    endReason = reason,
+                )
+            )
+            updateConnectionState(
+                connectionState.copy(status = ConnectionStatus.RECONNECTING, reason = reason)
+            )
+        }
+        reconnectDeadlineJob?.cancel()
+        reconnectDeadlineJob = scope.launch {
+            delay(RECONNECT_GRACE_MS)
+            if (callSnapshot.state == CallState.RECONNECTING) {
+                cleanupCallInternal(
+                    sendSignalReason = "NETWORK_LOST",
+                    endReason = "Connection lost — reconnect timed out",
+                    keepConnection = (role == Role.HOST),
+                )
+            }
+        }
+    }
+
+    private fun scheduleClientAutoReconnect(immediate: Boolean = false) {
+        if (role != Role.CLIENT || targetHostIp.isBlank()) return
+        if (reconnectJob?.isActive == true && !immediate) return
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            var backoffMs = if (immediate) 250L else 600L
+            while (isActive && callSnapshot.state == CallState.RECONNECTING) {
+                delay(backoffMs)
+                if (callSnapshot.state != CallState.RECONNECTING) break
+                if (getNetworkStatus().isLocalReady) {
+                    signalingClient.connect(
+                        targetHostIp,
+                        targetHostPort,
+                        targetRoomId,
+                        clientId,
+                        localDisplayName,
+                    )
+                }
+                backoffMs = (backoffMs * 2).coerceAtMost(4_000L)
+            }
+        }
+    }
+
+    private fun cancelReconnectJobs() {
+        reconnectJob?.cancel()
+        reconnectJob = null
+        reconnectDeadlineJob?.cancel()
+        reconnectDeadlineJob = null
+    }
+
+    private fun cleanupCallInternal(
+        sendSignalReason: String?,
+        endReason: String,
+        keepConnection: Boolean,
+    ) {
+        if (!cleaningUpCall.compareAndSet(false, true)) return
+        try {
+            ringTimeoutJob?.cancel()
+            ringTimeoutJob = null
+            cancelReconnectJobs()
+
+            val activeCallId = callSnapshot.callId
+            if (sendSignalReason != null && activeCallId.isNotEmpty()) {
+                sendActiveSignal(SignalMessage.CallEnd(activeCallId, sendSignalReason))
+            }
+
+            audioManager.stopCallAudio()
+            webRtcEngine.disposeCallSession()
+            CallForegroundService.stop(appContext)
+
+            synchronized(stateLock) {
+                val peer = connectionState.peerName
+                val hadCall = callSnapshot.state != CallState.IDLE && callSnapshot.state != CallState.ENDED
+                if (hadCall) {
+                    updateCallState(
+                        CallStateSnapshot(
+                            state = CallState.ENDED,
+                            callId = activeCallId,
+                            peerName = peer,
+                            endReason = endReason,
+                        )
+                    )
+                } else {
+                    updateCallState(CallStateSnapshot(state = CallState.IDLE))
+                }
+                if (!keepConnection && role == Role.CLIENT) {
+                    updateConnectionState(ConnectionState(role = Role.CLIENT, status = ConnectionStatus.DISCONNECTED))
+                }
+            }
+        } finally {
+            cleaningUpCall.set(false)
+        }
+    }
+
+    private fun sendActiveSignal(message: SignalMessage): Boolean {
+        return when (role) {
+            Role.HOST -> signalingServer?.send(message) ?: false
+            Role.CLIENT -> signalingClient.send(message)
+            Role.NONE -> false
+        }
+    }
+
+    private fun updateServerState(next: ServerState) {
+        serverState = next
+        sinks.forEach { it.onServerStateChanged(next) }
+    }
+
+    private fun updateConnectionState(next: ConnectionState) {
+        connectionState = next
+        sinks.forEach { it.onConnectionStateChanged(next) }
+    }
+
+    private fun updateCallState(next: CallStateSnapshot) {
+        callSnapshot = next
+        sinks.forEach { it.onCallStateChanged(next) }
+    }
+
+    private fun emitRemoteMediaState() {
+        val current = remoteMediaState
+        sinks.forEach { it.onRemoteMediaStateChanged(current) }
+    }
+
+    private fun emitError(code: String, message: String, recoverable: Boolean) {
+        sinks.forEach { it.onCallError(code, message, recoverable) }
+    }
+
+    private fun hasPermission(perm: String): Boolean {
+        return ContextCompat.checkSelfPermission(appContext, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    companion object {
+        private const val TAG = "CallCoordinator"
+        private const val RECONNECT_GRACE_MS = 25_000L
+
+        @Volatile
+        private var instance: CallCoordinator? = null
+
+        fun getInstance(context: Context): CallCoordinator {
+            return instance ?: synchronized(this) {
+                instance ?: CallCoordinator(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+}

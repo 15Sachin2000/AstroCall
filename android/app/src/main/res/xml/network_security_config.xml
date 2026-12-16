@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Local P2P WebSocket signaling runs over device LAN / Hotspot (ws://) with zero cloud servers -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

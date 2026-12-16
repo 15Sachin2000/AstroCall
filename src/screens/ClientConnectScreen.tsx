@@ -1,0 +1,445 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { NetworkBanner } from '../components/NetworkBanner';
+import { useCallStore } from '../store/useCallStore';
+import { Colors, Radii, Spacing } from '../theme/tokens';
+
+export const ClientConnectScreen: React.FC = () => {
+  const insets = useSafeAreaInsets();
+  const network = useCallStore(s => s.network);
+  const discoveredHosts = useCallStore(s => s.discoveredHosts);
+  const isDiscovering = useCallStore(s => s.isDiscovering);
+  const recentHosts = useCallStore(s => s.recentHosts);
+  const connection = useCallStore(s => s.connection);
+  const lastError = useCallStore(s => s.lastError);
+  const clearError = useCallStore(s => s.clearError);
+  const isBusy = useCallStore(s => s.isBusy);
+  const rescanHosts = useCallStore(s => s.rescanHosts);
+  const connectToHost = useCallStore(s => s.connectToHost);
+  const disconnectClient = useCallStore(s => s.disconnectClient);
+
+  const [manualIp, setManualIp] = useState(network.subnetPrefix || '');
+  const [manualPort, setManualPort] = useState('8888');
+  const [manualRoomId, setManualRoomId] = useState('');
+  const didPrefillIp = useRef(Boolean(network.subnetPrefix));
+
+  useEffect(() => {
+    if (!didPrefillIp.current && network.subnetPrefix) {
+      didPrefillIp.current = true;
+      setManualIp(network.subnetPrefix);
+    }
+  }, [network.subnetPrefix]);
+
+  const isConnecting = connection.status === 'CONNECTING' || isBusy;
+
+  const handleManualConnect = () => {
+    Keyboard.dismiss();
+    const portNum = Number.parseInt(manualPort.trim(), 10) || 8888;
+    connectToHost(manualIp, portNum, manualRoomId);
+  };
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.root}
+      behavior={Platform.OS === 'android' ? undefined : 'padding'}>
+      <ScrollView
+        style={styles.root}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 28 },
+        ]}
+        keyboardShouldPersistTaps="handled">
+        <View style={styles.topBar}>
+          <Pressable onPress={disconnectClient} style={styles.backBtn}>
+            <Text style={styles.backText}>← Back</Text>
+          </Pressable>
+          <Text style={styles.screenTitle}>Join a Room</Text>
+          <Pressable onPress={rescanHosts} style={styles.rescanBtn}>
+            <Text style={styles.rescanText}>↻ Rescan</Text>
+          </Pressable>
+        </View>
+
+        <NetworkBanner network={network} />
+
+        {lastError || connection.status === 'FAILED' ? (
+          <Pressable onPress={clearError} style={styles.errorCard}>
+            <Text style={styles.errorText}>
+              {lastError?.message ||
+                connection.reason ||
+                'Unable to connect to Host.'}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        <View style={styles.sectionCard}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.eyebrow}>NEARBY HOSTS (ANDROID NSD)</Text>
+            {isDiscovering ? (
+              <ActivityIndicator size="small" color={Colors.primary} />
+            ) : null}
+          </View>
+
+          {discoveredHosts.length > 0 ? (
+            <View style={styles.hostList}>
+              {discoveredHosts.map(host => (
+                <View key={host.serviceName} style={styles.hostItem}>
+                  <View style={styles.hostMeta}>
+                    <Text style={styles.hostName}>{host.hostName}</Text>
+                    <Text style={styles.hostSub}>
+                      {host.ip}:{host.port} · Room {host.roomId}
+                    </Text>
+                  </View>
+                  <Pressable
+                    disabled={isConnecting}
+                    onPress={() =>
+                      connectToHost(
+                        host.ip,
+                        host.port,
+                        host.roomId,
+                        host.hostName,
+                      )
+                    }
+                    style={styles.connectPill}>
+                    <Text style={styles.connectPillText}>
+                      {isConnecting ? '...' : 'Connect'}
+                    </Text>
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <View style={styles.emptyDiscovery}>
+              <Text style={styles.emptyTitle}>
+                Scanning local network for Host devices...
+              </Text>
+              <Text style={styles.emptyHint}>
+                On Mobile Hotspot or routers that block mDNS, enter the IP &amp;
+                Room Code below.
+              </Text>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.sectionCard}>
+          <Text style={styles.eyebrow}>CONNECT MANUALLY (IP & ROOM CODE)</Text>
+
+          {recentHosts.length > 0 ? (
+            <View style={styles.recentRow}>
+              {recentHosts.map(item => (
+                <Pressable
+                  key={`${item.ip}:${item.port}`}
+                  onPress={() => {
+                    setManualIp(item.ip);
+                    setManualPort(String(item.port));
+                    setManualRoomId(item.roomId);
+                  }}
+                  style={styles.recentChip}>
+                  <Text style={styles.recentChipText}>
+                    {item.ip} · {item.roomId}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+
+          <View style={styles.inputRow}>
+            <View style={styles.ipWrap}>
+              <Text style={styles.inputLabel}>Host IP Address</Text>
+              <View style={styles.inputWithClear}>
+                <TextInput
+                  value={manualIp}
+                  onChangeText={setManualIp}
+                  placeholder="192.168.1.42"
+                  placeholderTextColor={Colors.textMuted}
+                  keyboardType="numeric"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={styles.inputInner}
+                />
+                {manualIp.length > 0 ? (
+                  <Pressable
+                    onPress={() => setManualIp('')}
+                    style={styles.clearBtn}>
+                    <Text style={styles.clearBtnText}>✕</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+            <View style={styles.portWrap}>
+              <Text style={styles.inputLabel}>Port</Text>
+              <TextInput
+                value={manualPort}
+                onChangeText={setManualPort}
+                placeholder="8888"
+                placeholderTextColor={Colors.textMuted}
+                keyboardType="number-pad"
+                maxLength={5}
+                style={styles.input}
+              />
+            </View>
+          </View>
+
+          <View>
+            <Text style={styles.inputLabel}>Room Code</Text>
+            <TextInput
+              value={manualRoomId}
+              onChangeText={text => setManualRoomId(text.toUpperCase())}
+              placeholder="AK-7K9M"
+              placeholderTextColor={Colors.textMuted}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={handleManualConnect}
+              style={styles.input}
+            />
+          </View>
+
+          <Pressable
+            disabled={isConnecting}
+            onPress={handleManualConnect}
+            style={[
+              styles.primaryBtn,
+              isConnecting && styles.primaryBtnDisabled,
+            ]}>
+            {isConnecting ? (
+              <ActivityIndicator color={Colors.textPrimary} />
+            ) : (
+              <Text style={styles.primaryBtnText}>Connect to Host</Text>
+            )}
+          </Pressable>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+};
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: Colors.bg,
+  },
+  content: {
+    paddingHorizontal: Spacing.xl,
+    gap: Spacing.lg,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  backBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingRight: Spacing.md,
+  },
+  backText: {
+    color: Colors.primary,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  screenTitle: {
+    color: Colors.textPrimary,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  rescanBtn: {
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 7,
+    borderRadius: Radii.pill,
+  },
+  rescanText: {
+    color: Colors.textPrimary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  errorCard: {
+    backgroundColor: Colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.4)',
+    borderRadius: Radii.md,
+    padding: Spacing.md,
+  },
+  errorText: {
+    color: Colors.textPrimary,
+    fontSize: 13,
+  },
+  sectionCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: Spacing.xl,
+    gap: Spacing.md,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  eyebrow: {
+    color: Colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  hostList: {
+    gap: Spacing.sm + 2,
+  },
+  hostItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: Spacing.md,
+    gap: Spacing.md,
+  },
+  hostMeta: {
+    flex: 1,
+  },
+  hostName: {
+    color: Colors.textPrimary,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  hostSub: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  connectPill: {
+    backgroundColor: Colors.primary,
+    borderRadius: Radii.sm,
+    paddingHorizontal: Spacing.lg,
+    minHeight: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  connectPillText: {
+    color: Colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  emptyDiscovery: {
+    paddingVertical: Spacing.sm,
+    gap: 6,
+  },
+  emptyTitle: {
+    color: Colors.textPrimary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  emptyHint: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  recentRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+  },
+  recentChip: {
+    backgroundColor: Colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.pill,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 6,
+  },
+  recentChipText: {
+    color: Colors.primary,
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  inputRow: {
+    flexDirection: 'row',
+    gap: Spacing.md,
+  },
+  ipWrap: {
+    flex: 2,
+  },
+  portWrap: {
+    flex: 1,
+  },
+  inputLabel: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  input: {
+    backgroundColor: Colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.md,
+    color: Colors.textPrimary,
+    fontSize: 15,
+    fontWeight: '600',
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.md,
+    fontVariant: ['tabular-nums'],
+  },
+  inputWithClear: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.md,
+  },
+  inputInner: {
+    flex: 1,
+    color: Colors.textPrimary,
+    fontSize: 15,
+    fontWeight: '600',
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.md,
+    fontVariant: ['tabular-nums'],
+  },
+  clearBtn: {
+    paddingHorizontal: Spacing.md,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  clearBtnText: {
+    color: Colors.textMuted,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  primaryBtn: {
+    backgroundColor: Colors.primary,
+    borderRadius: Radii.md,
+    minHeight: 52,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: Spacing.xs,
+  },
+  primaryBtnDisabled: {
+    opacity: 0.7,
+  },
+  primaryBtnText: {
+    color: Colors.textPrimary,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+});

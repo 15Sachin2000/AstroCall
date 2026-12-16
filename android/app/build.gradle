@@ -116,4 +116,19 @@ dependencies {
     } else {
         implementation jscFlavor
     }
+
+    // WebRTC Android SDK (Camera2 + Hardware AEC/NS + SurfaceViewRenderer)
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
+
+    // Embedded local WebSocket signaling server (Host) + OkHttp WebSocket client (Client)
+    implementation("org.java-websocket:Java-WebSocket:1.6.0")
+    implementation("com.squareup.okhttp3:okhttp:4.9.2")
+
+    // Coroutines & Process lifecycle management
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("androidx.lifecycle:lifecycle-process:2.11.1")
+
+    // JVM unit tests
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

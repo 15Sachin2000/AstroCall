@@ -1,113 +1,102 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# AstroCall — Local Peer-to-Peer Video Calling App (Android)
 
-# Getting Started
+A real-time, two-way peer-to-peer (P2P) Android video calling application built with **React Native (TypeScript, New Architecture Fabric & TurboModules)** and **Native Android (Kotlin, WebRTC, Android NSD, Embedded WebSocket)**.
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
+Both devices discover, signal, and stream audio/video directly over the **same local Wi-Fi network or Mobile Hotspot** — with **zero cloud backends, Firebase/Supabase, external signaling servers, STUN, or TURN**.
 
-## Step 1: Start Metro
+---
 
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
+## Key Features
 
-To start the Metro dev server, run the following command from the root of your React Native project:
+- **Host & Client Modes**:
+  - **Host Studio**: Starts/stops an embedded local WebSocket signaling server on the device (`0.0.0.0:8888`, automatic ephemeral fallback if busy), generates an unambiguous `AK-XXXX` Room Code, displays active LAN/Hotspot IPv4, and broadcasts via Android NSD (`_astrocall._tcp.`).
+  - **Client Connect**: Auto-discovers nearby Host devices via Android NSD (with `MulticastLock` and serialized resolve queue) plus a fast Manual Connect fallback (IP, Port, Room Code, recent hosts).
+- **Direct WebRTC Audio & Video (`io.github.webrtc-sdk:android`)**:
+  - Local-only `iceServers = emptyList()` host ICE candidates.
+  - Native `Camera2Capturer` (`Camera1` fallback) with front/rear camera switching (`switchCamera()`), camera enable/disable (`toggleCamera()`), and microphone mute/unmute (`toggleMicrophone()`) synced to the remote peer.
+  - Hardware Acoustic Echo Cancellation (AEC) and Noise Suppression (NS) via `JavaAudioDeviceModule` plus live audio route switching (`Speaker`, `Earpiece`, `Bluetooth`, `Wired Headset`).
+- **Senior UI/UX & Lifecycle Resilience**:
+  - Live **Network Readiness Bar** (detects Wi-Fi, Mobile Hotspot, Cellular-only, and active VPN interference).
+  - Native-feel full-screen **Incoming Call Overlay** (ringtone + haptics respecting device ringer mode) and **Pre-Call Self-Preview**.
+  - **Active Call HUD**: Full-bleed remote video + draggable 4-corner-snapping PiP local video (tap to swap without flicker), remote mute/camera-off status chips, and auto-hide HUD.
+  - **Mid-Call Reconnection**: 25-second non-destructive grace banner + automatic exponential-backoff WebSocket reconnect + WebRTC **ICE Restart**.
+  - **Android Lifecycle & Permissions**: `CallForegroundService` (`camera|microphone|connectedDevice`), `AudioFocus` interruption handling, deterministic reverse-order cleanup, and Settings recovery sheet for denied permissions.
 
-```sh
-# Using npm
-npm start
+---
 
-# OR using Yarn
-yarn start
+## Documentation & Artifacts
+
+- [Architecture, Signaling, State Machine & Lifecycle Management](./docs/ARCHITECTURE.md)
+- [Known Limitations & Connectivity Notes](./docs/LIMITATIONS.md)
+- [Pre-built Release APK (arm64-v8a / armeabi-v7a)](./apk/AstroCall-release.apk)
+
+---
+
+## Dependencies Used
+
+| Layer | Package / Artifact | Version | Purpose |
+| :--- | :--- | :--- | :--- |
+| **UI / Runtime** | `react` / `react-native` | `19.3.0` / `0.89.1` | TypeScript UI + New Architecture (TurboModules + Fabric) |
+| **Language** | `typescript` | `^6.0.3` | Strict TypeScript typing across UI & Codegen specs |
+| **State** | `zustand` | `^5.1.0` | Lightweight React state synced with native Kotlin events |
+| **Safe Area** | `react-native-safe-area-context` | `^5.5.2` | Edge-to-edge Android inset handling |
+| **WebRTC (Kotlin)** | `io.github.webrtc-sdk:android` | `150.7871.10` | Native `PeerConnection`, `Camera2Capturer`, `JavaAudioDeviceModule`, `SurfaceViewRenderer` |
+| **Signaling Server** | `org.java-websocket:Java-WebSocket` | `1.6.0` | Lightweight embedded WebSocket signaling server on Host |
+| **Signaling Client** | `com.squareup.okhttp3:okhttp` | `4.9.2` | Local WebSocket signaling client on Client |
+| **Concurrency** | `kotlinx-coroutines-android` | `1.11.0` | Serialized NSD resolution, heartbeat watchdog, reconnect backoff |
+| **Lifecycle** | `androidx.lifecycle:lifecycle-process` | `2.11.1` | App foreground/background detection via `ProcessLifecycleOwner` |
+
+---
+
+## Prerequisites & Setup
+
+- **Node.js** `>= 22.11.0`
+- **JDK 17** (`JAVA_HOME` configured)
+- **Android SDK** (Platform 37, Build Tools 37.0.0, NDK `28.2.13676358`, `ANDROID_HOME` configured)
+- **Two physical Android devices** (API 24+ / Android 7.0+) on the same Wi-Fi network or Mobile Hotspot
+
+### 1. Install JavaScript Dependencies
+```bash
+npm install
 ```
 
-## Step 2: Build and run your app
-
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
-
-### Android
-
-```sh
-# Using npm
-npm run android
-
-# OR using Yarn
-yarn android
+### 2. Run on Connected Android Device (Debug)
+```bash
+npx react-native run-android
 ```
 
-### iOS
+### 3. Build Release APK (or Install Pre-built APK)
+```bash
+# Install pre-built universal ARM APK directly on a connected phone:
+adb install -r apk/AstroCall-release.apk
 
-New apps use Swift Package Manager (SPM) for iOS dependencies. `init` sets this up for you, so you do not need CocoaPods or `pod install`.
+# Or build from source:
+cd android
+./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+```
+Output APK: `android/app/build/outputs/apk/release/app-release.apk`
 
-```sh
-# Using npm
-npm run ios
-
-# OR using Yarn
-yarn ios
+### 4. Run Automated Tests & Checks
+```bash
+npx tsc --noEmit
+npm run lint
+npm test -- --watchAll=false
+cd android && ./gradlew testDebugUnitTest
 ```
 
-When you add or remove a native library, the next iOS build picks up the change. To refresh the Swift Package Manager setup by hand, run:
+---
 
-```sh
-npx react-native spm update
-```
+## Two-Device Testing Guide
 
-If `init` printed a warning that the Swift Package Manager setup failed, run this command in the project folder, then try again:
-
-```sh
-npx react-native spm add --deintegrate
-```
-
-#### Using CocoaPods instead
-
-To create a new app with CocoaPods, add `--skip-spm` to the `init` command:
-
-```sh
-npx @react-native-community/cli@latest init MyApp --skip-spm
-```
-
-To switch an existing app from Swift Package Manager to CocoaPods, run:
-
-```sh
-npx react-native spm deinit
-bundle install
-cd ios && bundle exec pod install
-```
-
-With CocoaPods, run `bundle exec pod install` again each time you update your native dependencies. For more information, see the [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
-
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
-
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
-
-## Step 3: Modify your app
-
-Now that you have successfully run the app, let's make changes!
-
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
-
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
-
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
-
-## Congratulations! :tada:
-
-You've successfully run and modified your React Native App. :partying_face:
-
-### Now what?
-
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
-
-# Troubleshooting
-
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
-
-# Learn More
-
-To learn more about React Native, take a look at the following resources:
-
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+1. Connect **Device A (Host)** and **Device B (Client)** to the same Wi-Fi network (or enable Mobile Hotspot on Device A and connect Device B to it). Verify the green **Wi-Fi / Hotspot Ready** banner on both devices.
+2. On **Device A**, tap **Host a Room**. Note the generated **Room Code** (`AK-XXXX`), **IP Address**, and **Port**.
+3. On **Device B**, tap **Join a Room**:
+   - Either tap the Host card that appears under **Nearby Hosts (Android NSD)**, or
+   - Enter the Host **IP**, **Port** (`8888`), and **Room Code** manually and tap **Connect to Host**.
+4. Tap **Start Video Call** on **Device B** -> **Device A** shows the Incoming Call screen -> test **Decline** and **Accept**.
+5. During the live call, verify:
+   - Two-way video and audio + tapping PiP to swap Local/Remote views.
+   - **Mute/Unmute**, **Cam On/Off**, **Flip Camera**, and **Audio Route** (`Speaker` / `Earpiece`).
+   - Backgrounding & foregrounding either app.
+   - Toggling Wi-Fi off briefly on Client to observe the amber **Reconnecting** banner and automatic recovery when Wi-Fi returns.
+   - Ending the call from either device and verifying camera/mic resources release cleanly.
