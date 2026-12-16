@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AstroIcon } from '../components/AstroIcon';
+import { AstroCallNative } from '../native/AstroCallNative';
 import { useCallStore } from '../store/useCallStore';
 import { Colors, Radii, Spacing } from '../theme/tokens';
 
@@ -22,6 +23,15 @@ export const CallSummaryScreen: React.FC = () => {
 
   const canCallAgain =
     selectedRole === 'CLIENT' && connection.status === 'ROOM_JOINED';
+  const reasonLower = (call.endReason || '').toLowerCase();
+  const isErrorEnd =
+    reasonLower.includes('lost') ||
+    reasonLower.includes('timed out') ||
+    reasonLower.includes('blocked') ||
+    reasonLower.includes('failed') ||
+    reasonLower.includes('unable') ||
+    reasonLower.includes('disconnected') ||
+    reasonLower.includes('could not connect');
 
   return (
     <View
@@ -29,9 +39,13 @@ export const CallSummaryScreen: React.FC = () => {
         styles.root,
         { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 32 },
       ]}>
-      <View style={styles.card}>
-        <View style={styles.iconCircle}>
-          <AstroIcon name="phone" size={28} color={Colors.textPrimary} />
+      <View style={[styles.card, isErrorEnd && styles.cardError]}>
+        <View style={[styles.iconCircle, isErrorEnd && styles.iconCircleWarn]}>
+          <AstroIcon
+            name={isErrorEnd ? 'warning' : 'phone'}
+            size={28}
+            color={isErrorEnd ? Colors.warning : Colors.textPrimary}
+          />
         </View>
         <Text style={styles.title}>{call.endReason || 'Call Ended'}</Text>
         <Text style={styles.subtitle}>
@@ -41,6 +55,24 @@ export const CallSummaryScreen: React.FC = () => {
             ? `Local P2P session with ${call.peerName}`
             : 'Local P2P Session'}
         </Text>
+
+        {isErrorEnd ? (
+          <View style={styles.troubleshootBox}>
+            <Text style={styles.troubleshootTitle}>Why did this happen?</Text>
+            <Text style={styles.troubleshootText}>
+              Many Wi-Fi routers enable AP/Client Isolation that blocks direct P2P
+              video packets between phones. Turn on Mobile Hotspot on one phone
+              and connect the other phone to it, then retry.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Wi-Fi settings"
+              onPress={() => AstroCallNative.openWifiSettings().catch(() => undefined)}
+              style={styles.wifiLinkBtn}>
+              <Text style={styles.wifiLinkText}>Open Wi-Fi Settings</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {canCallAgain ? (
           <Pressable
@@ -102,6 +134,48 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: Spacing.xs,
+  },
+  cardError: {
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+  },
+  iconCircleWarn: {
+    backgroundColor: Colors.warningSoft,
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+  },
+  troubleshootBox: {
+    width: '100%',
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: Spacing.md,
+    gap: Spacing.xs + 2,
+    marginBottom: Spacing.xs,
+  },
+  troubleshootTitle: {
+    color: Colors.warning,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  troubleshootText: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  wifiLinkBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: Colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 6,
+    marginTop: 2,
+  },
+  wifiLinkText: {
+    color: Colors.primary,
+    fontSize: 12,
+    fontWeight: '700',
   },
   title: {
     color: Colors.textPrimary,

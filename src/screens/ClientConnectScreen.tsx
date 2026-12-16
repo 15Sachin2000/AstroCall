@@ -82,17 +82,22 @@ export const ClientConnectScreen: React.FC = () => {
         <NetworkBanner network={network} />
 
         {lastError || connection.status === 'FAILED' ? (
-          <Pressable
-            onPress={clearError}
-            accessibilityRole="button"
-            accessibilityLabel={`Connection error: ${lastError?.message || connection.reason || 'Unable to connect to Host.'}. Tap to dismiss`}
-            style={styles.errorCard}>
+          <View style={styles.errorCard}>
+            <View style={styles.errorHeader}>
+              <Text style={styles.errorTitle}>Connection Failed</Text>
+              <Pressable
+                onPress={clearError}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss connection error">
+                <Text style={styles.errorDismiss}>Dismiss</Text>
+              </Pressable>
+            </View>
             <Text style={styles.errorText}>
               {lastError?.message ||
                 connection.reason ||
                 'Unable to connect to Host.'}
             </Text>
-          </Pressable>
+          </View>
         ) : null}
 
         <View style={styles.sectionCard}>
@@ -297,6 +302,22 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(239, 68, 68, 0.4)',
     borderRadius: Radii.md,
     padding: Spacing.md,
+    gap: 4,
+  },
+  errorHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  errorTitle: {
+    color: Colors.danger,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  errorDismiss: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontWeight: '700',
   },
   errorText: {
     color: Colors.textPrimary,

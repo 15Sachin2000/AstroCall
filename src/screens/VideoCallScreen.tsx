@@ -84,16 +84,20 @@ const CallStatusLabel: React.FC<CallStatusLabelProps> = ({
   return (
     <Text style={styles.statusText}>
       {isReconnecting
-        ? `Reconnecting (${reconnectLeftSec}s)`
+        ? reconnectLeftSec > 0
+          ? `Reconnecting (${reconnectLeftSec}s)`
+          : 'Ending call...'
         : `${peerName || 'Peer'} · ${formatTimer(elapsedSec)}`}
     </Text>
   );
 };
 
-const ReconnectBanner: React.FC<{ deadlineMs?: number; bottomOffset: number }> = ({
-  deadlineMs,
-  bottomOffset,
-}) => {
+const ReconnectBanner: React.FC<{
+  deadlineMs?: number;
+  bottomOffset: number;
+  reason?: string;
+  onEndCall: () => void;
+}> = ({ deadlineMs, bottomOffset, reason, onEndCall }) => {
   const [leftSec, setLeftSec] = useState(25);
 
   useEffect(() => {
@@ -109,8 +113,19 @@ const ReconnectBanner: React.FC<{ deadlineMs?: number; bottomOffset: number }> =
   return (
     <View style={[styles.reconnectBanner, { bottom: bottomOffset }]}>
       <Text style={styles.reconnectText}>
-        Network interrupted — restoring local P2P link ({leftSec}s)...
+        {leftSec > 0
+          ? reason
+            ? `${reason} (${leftSec}s)`
+            : `Network interrupted — restoring local P2P link (${leftSec}s)...`
+          : 'Reconnect timed out — tap End Call if not closed.'}
       </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Stop reconnecting and end call"
+        onPress={onEndCall}
+        style={styles.reconnectEndPill}>
+        <Text style={styles.reconnectEndText}>End Now</Text>
+      </Pressable>
     </View>
   );
 };
@@ -120,6 +135,8 @@ export const VideoCallScreen: React.FC = () => {
   const call = useCallStore(s => s.call);
   const remoteMedia = useCallStore(s => s.remoteMedia);
   const audio = useCallStore(s => s.audio);
+  const lastError = useCallStore(s => s.lastError);
+  const clearError = useCallStore(s => s.clearError);
   const callStartedAtMs = useCallStore(s => s.callStartedAtMs);
   const cancelOutgoingCall = useCallStore(s => s.cancelOutgoingCall);
   const endActiveCall = useCallStore(s => s.endActiveCall);
@@ -133,6 +150,16 @@ export const VideoCallScreen: React.FC = () => {
   const [hudInteractionTick, setHudInteractionTick] = useState(0);
   const [scaleType, setScaleType] = useState<'fill' | 'fit'>('fill');
   const [audioPickerVisible, setAudioPickerVisible] = useState(false);
+  const [slowConnectHint, setSlowConnectHint] = useState(false);
+
+  useEffect(() => {
+    if (call.state !== 'CONNECTING_MEDIA') {
+      setSlowConnectHint(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowConnectHint(true), 6000);
+    return () => clearTimeout(timer);
+  }, [call.state]);
 
   // Auto-hide HUD after 4 seconds of inactivity during an active call
   useEffect(() => {
@@ -193,7 +220,9 @@ export const VideoCallScreen: React.FC = () => {
             </Text>
             <Text style={styles.ringSub}>
               {isConnecting
-                ? 'Exchanging local WebRTC streams'
+                ? slowConnectHint
+                  ? 'Taking longer than usual — make sure Wi-Fi does not isolate devices (or use Mobile Hotspot)'
+                  : 'Exchanging local WebRTC streams'
                 : 'Waiting for Host to accept'}
             </Text>
           </View>
@@ -320,6 +349,16 @@ export const VideoCallScreen: React.FC = () => {
                 </Text>
               </View>
             ) : null}
+            {lastError ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Error: ${lastError.message}. Tap to dismiss`}
+                onPress={clearError}
+                style={[styles.chip, styles.chipError]}>
+                <AstroIcon name="warning" size={14} color={Colors.danger} />
+                <Text style={styles.chipText}>{lastError.message}</Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
       ) : null}
@@ -328,6 +367,8 @@ export const VideoCallScreen: React.FC = () => {
         <ReconnectBanner
           deadlineMs={call.reconnectDeadlineMs}
           bottomOffset={insets.bottom + 102}
+          reason={call.endReason}
+          onEndCall={endActiveCall}
         />
       ) : null}
 
@@ -571,6 +612,9 @@ const styles = StyleSheet.create({
   chipWarn: {
     borderColor: Colors.warning,
   },
+  chipError: {
+    borderColor: Colors.danger,
+  },
   chipText: {
     color: Colors.textPrimary,
     fontSize: 12,
@@ -580,17 +624,32 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: Spacing.lg,
     right: Spacing.lg,
-    backgroundColor: 'rgba(245, 158, 11, 0.92)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+    backgroundColor: 'rgba(245, 158, 11, 0.95)',
     borderRadius: Radii.md,
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm + 2,
   },
   reconnectText: {
+    flex: 1,
     color: Colors.bg,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
-    textAlign: 'center',
     fontVariant: ['tabular-nums'],
+  },
+  reconnectEndPill: {
+    backgroundColor: Colors.danger,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 6,
+    borderRadius: Radii.sm,
+  },
+  reconnectEndText: {
+    color: Colors.textPrimary,
+    fontSize: 12,
+    fontWeight: '800',
   },
   bottomDockWrap: {
     position: 'absolute',

@@ -14,7 +14,8 @@ export type AstroIconName =
   | 'earpiece'
   | 'bluetooth'
   | 'wired'
-  | 'hangup';
+  | 'hangup'
+  | 'warning';
 
 interface AstroIconProps {
   name: AstroIconName;
@@ -67,6 +68,41 @@ export const AstroIcon: React.FC<AstroIconProps> = ({
                 }}
               />
             </View>
+          </View>
+        </View>
+      );
+
+    case 'warning':
+      return (
+        <View style={[styles.box, { width: s, height: s }]}>
+          <View
+            style={[
+              styles.warnCircle,
+              {
+                width: s * 0.9,
+                height: s * 0.9,
+                borderRadius: s * 0.45,
+                borderColor: color,
+              },
+            ]}>
+            <View
+              style={[
+                styles.warnBar,
+                {
+                  height: s * 0.34,
+                  backgroundColor: color,
+                },
+              ]}
+            />
+            <View
+              style={{
+                width: s * 0.12,
+                height: s * 0.12,
+                borderRadius: s * 0.06,
+                backgroundColor: color,
+                marginTop: s * 0.08,
+              }}
+            />
           </View>
         </View>
       );
@@ -392,5 +428,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     height: 2.2,
     borderRadius: 2,
+  },
+  warnCircle: {
+    borderWidth: 2.2,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  warnBar: {
+    width: 2.4,
+    borderRadius: 1.5,
   },
 });

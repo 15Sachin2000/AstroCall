@@ -638,9 +638,30 @@ export const useCallStore = create<CallStoreState>((set, get) => {
     },
 
     endActiveCall: async () => {
-      await runSafeAction('E_END_CALL', 'Unable to end call', async () => {
+      try {
         await AstroCallNative.endCall();
-      });
+      } catch (e) {
+        set({
+          lastError: {
+            code: 'E_END_CALL',
+            message: e instanceof Error ? e.message : 'Unable to end call cleanly',
+            recoverable: true,
+          },
+        });
+      } finally {
+        const cur = get();
+        if (cur.screen === 'VIDEO_CALL' && cur.call.state !== 'ENDED') {
+          set({
+            screen: 'CALL_SUMMARY',
+            callStartedAtMs: null,
+            call: {
+              ...cur.call,
+              state: 'ENDED',
+              endReason: cur.call.endReason || 'Call ended',
+            },
+          });
+        }
+      }
     },
 
     switchCamera: async () => {

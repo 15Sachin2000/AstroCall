@@ -57,7 +57,7 @@ class LocalSignalingServer(
             startError = err
         }
         server.isReuseAddr = true
-        server.connectionLostTimeout = 10
+        server.connectionLostTimeout = 30
         server.start()
 
         val awaited = readyLatch.await(3, TimeUnit.SECONDS)
