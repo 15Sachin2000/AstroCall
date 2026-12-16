@@ -41,7 +41,7 @@ export const IncomingCallModal: React.FC = () => {
           <View style={styles.roomPill}>
             <Text style={styles.roomPillText}>ROOM {incomingCall.roomId}</Text>
           </View>
-          <Text style={styles.eyebrow}>INCOMING LOCAL VIDEO CALL</Text>
+          <Text style={styles.eyebrow}>INCOMING VIDEO CALL</Text>
         </View>
 
         <View style={styles.center}>
@@ -55,7 +55,7 @@ export const IncomingCallModal: React.FC = () => {
 
           <Text style={styles.callerName}>{incomingCall.callerName}</Text>
           <Text style={styles.callerIp}>
-            {incomingCall.callerIp ? `Local Peer · ${incomingCall.callerIp}` : 'Local Wi-Fi Peer'}
+            Calling over your Wi-Fi network
           </Text>
         </View>
 

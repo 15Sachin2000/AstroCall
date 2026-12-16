@@ -110,6 +110,14 @@ sealed class SignalMessage {
         companion object { const val TYPE = "CALL_END" }
     }
 
+    data class RoomClosed(
+        val reason: String = "The host closed the room.",
+    ) : SignalMessage() {
+        override val type = TYPE
+        override val callId: String? = null
+        companion object { const val TYPE = "ROOM_CLOSED" }
+    }
+
     data class Ping(val ts: Long) : SignalMessage() {
         override val type = TYPE
         override val callId: String? = null
@@ -168,6 +176,9 @@ object SignalingSerializer {
                 payload.put("cameraEnabled", msg.cameraEnabled)
             }
             is SignalMessage.CallEnd -> {
+                payload.put("reason", msg.reason)
+            }
+            is SignalMessage.RoomClosed -> {
                 payload.put("reason", msg.reason)
             }
             is SignalMessage.Ping -> payload.put("ts", msg.ts)
@@ -238,6 +249,9 @@ object SignalingSerializer {
                 SignalMessage.CallEnd.TYPE -> SignalMessage.CallEnd(
                     callId = callId,
                     reason = payload.optString("reason", "HANGUP"),
+                )
+                SignalMessage.RoomClosed.TYPE -> SignalMessage.RoomClosed(
+                    reason = payload.optString("reason", "The host closed the room."),
                 )
                 SignalMessage.Ping.TYPE -> SignalMessage.Ping(ts = payload.optLong("ts", 0L))
                 SignalMessage.Pong.TYPE -> SignalMessage.Pong(ts = payload.optLong("ts", 0L))

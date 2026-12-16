@@ -20,7 +20,7 @@ export const PermissionSheet: React.FC = () => {
           <Text style={styles.title}>Camera & Microphone Required</Text>
           <Text style={styles.body}>
             {reason ||
-              'AstroCall streams audio and video directly between your two devices over local Wi-Fi. Grant access to place or answer calls.'}
+              'AstroCall needs access to your Camera and Microphone for video calls over your Wi-Fi network.'}
           </Text>
 
           <View style={styles.statusList}>

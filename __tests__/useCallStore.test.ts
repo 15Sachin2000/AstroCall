@@ -281,4 +281,34 @@ describe('useCallStore', () => {
     expect(state.recentHosts[0].hostName).toBe('Living Room Pixel');
     expect(state.recentHosts[0].roomId).toBe('AK-7K9M');
   });
+
+  test('Host closing room while Client is on CALL_SUMMARY exits to CLIENT_CONNECT', () => {
+    const detach = useCallStore.getState().attachNativeListeners();
+    useCallStore.setState({
+      selectedRole: 'CLIENT',
+      screen: 'CALL_SUMMARY',
+      connection: {
+        role: 'CLIENT',
+        status: 'ROOM_JOINED',
+        peerName: 'Pixel 7',
+        peerIp: '192.168.1.6',
+        roomId: 'AK-7K9M',
+      },
+      call: { ...baseCall, state: 'ENDED', callId: 'c1', endReason: 'Call ended' },
+    });
+
+    nativeCallbacks.connection?.({
+      role: 'CLIENT',
+      status: 'DISCONNECTED',
+      peerName: '',
+      peerIp: '',
+      roomId: '',
+      reason: 'The host closed the room.',
+    });
+
+    expect(useCallStore.getState().screen).toBe('CLIENT_CONNECT');
+    expect(useCallStore.getState().connection.status).toBe('DISCONNECTED');
+    expect(useCallStore.getState().isDiscovering).toBe(true);
+    detach();
+  });
 });

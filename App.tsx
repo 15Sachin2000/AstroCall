@@ -93,12 +93,12 @@ function AppRoot() {
             state.connection.status === 'ROOM_JOINED'
           ) {
             Alert.alert(
-              'Stop Host Server?',
-              'Leaving Host Studio will stop your local server and disconnect any joined Client.',
+              'Close This Room?',
+              'Leaving will close your room and disconnect the other phone.',
               [
                 { text: 'Stay', style: 'cancel' },
                 {
-                  text: 'Stop & Leave',
+                  text: 'Close & Leave',
                   style: 'destructive',
                   onPress: () => state.leaveHostMode(),
                 },

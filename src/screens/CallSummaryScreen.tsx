@@ -52,17 +52,17 @@ export const CallSummaryScreen: React.FC = () => {
           {lastCallDurationSec > 0
             ? `Duration ${formatDuration(lastCallDurationSec)}`
             : call.peerName
-            ? `Local P2P session with ${call.peerName}`
-            : 'Local P2P Session'}
+            ? `Call with ${call.peerName}`
+            : 'Video Call'}
         </Text>
 
         {isErrorEnd ? (
           <View style={styles.troubleshootBox}>
-            <Text style={styles.troubleshootTitle}>Why did this happen?</Text>
+            <Text style={styles.troubleshootTitle}>Having trouble connecting?</Text>
             <Text style={styles.troubleshootText}>
-              Many Wi-Fi routers enable AP/Client Isolation that blocks direct P2P
-              video packets between phones. Turn on Mobile Hotspot on one phone
-              and connect the other phone to it, then retry.
+              Some Wi-Fi networks block direct video calls between two phones.
+              Try turning on Mobile Hotspot on one phone, connecting the other
+              phone to it, and calling again.
             </Text>
             <Pressable
               accessibilityRole="button"
@@ -89,18 +89,18 @@ export const CallSummaryScreen: React.FC = () => {
           accessibilityRole="button"
           accessibilityLabel={
             selectedRole === 'HOST'
-              ? 'Return to Host Studio'
+              ? 'Back to Your Room'
               : canCallAgain
-              ? 'Back to Pre-Call'
-              : 'Find Host'
+              ? 'Back to Room'
+              : 'Find Another Room'
           }
           style={styles.secondaryBtn}>
           <Text style={styles.secondaryText}>
             {selectedRole === 'HOST'
-              ? 'Return to Host Studio'
+              ? 'Back to Your Room'
               : canCallAgain
-              ? 'Back to Pre-Call'
-              : 'Find Host'}
+              ? 'Back to Room'
+              : 'Find Another Room'}
           </Text>
         </Pressable>
       </View>

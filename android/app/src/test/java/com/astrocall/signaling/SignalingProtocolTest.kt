@@ -71,4 +71,12 @@ class SignalingProtocolTest {
         assertEquals(7, roomId.length)
         assertEquals("AK-7K9M", NetworkUtils.normalizeRoomId(" ak-7k9m "))
     }
+
+    @Test
+    fun encodeAndDecodeRoomClosedRoundTrip() {
+        val original = SignalMessage.RoomClosed("The host closed the room.")
+        val decoded = SignalingSerializer.decode(SignalingSerializer.encode(original)) as? SignalMessage.RoomClosed
+        assertNotNull(decoded)
+        assertEquals("The host closed the room.", decoded?.reason)
+    }
 }

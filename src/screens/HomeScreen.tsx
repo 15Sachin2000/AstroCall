@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -10,6 +10,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AstroIcon } from '../components/AstroIcon';
 import { NetworkBanner } from '../components/NetworkBanner';
+import { useKeyboardInset } from '../hooks/useKeyboardInset';
 import { usePermissions } from '../hooks/usePermissions';
 import { useCallStore } from '../store/useCallStore';
 import { Colors, Radii, Spacing } from '../theme/tokens';
@@ -24,6 +25,18 @@ export const HomeScreen: React.FC = () => {
   const enterHostMode = useCallStore(s => s.enterHostMode);
   const enterClientMode = useCallStore(s => s.enterClientMode);
   const { permissions, requestCallPermissions } = usePermissions();
+  const keyboardHeight = useKeyboardInset();
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [nameFocused, setNameFocused] = useState(false);
+
+  useEffect(() => {
+    if (keyboardHeight > 0 && nameFocused) {
+      const id = setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }, 60);
+      return () => clearTimeout(id);
+    }
+  }, [keyboardHeight, nameFocused]);
 
   const handleHostPress = async () => {
     clearError();
@@ -45,16 +58,20 @@ export const HomeScreen: React.FC = () => {
 
   return (
     <ScrollView
+      ref={scrollRef}
       style={styles.root}
       contentContainerStyle={[
         styles.content,
-        { paddingTop: insets.top + 18, paddingBottom: insets.bottom + 24 },
+        {
+          paddingTop: insets.top + 18,
+          paddingBottom: insets.bottom + 24 + keyboardHeight,
+        },
       ]}
       keyboardShouldPersistTaps="handled">
       <View style={styles.headerRow}>
         <View>
           <Text style={styles.brand}>AstroCall</Text>
-          <Text style={styles.tagline}>Local Peer-to-Peer Video Calling</Text>
+          <Text style={styles.tagline}>Video calls over Wi-Fi or Hotspot</Text>
         </View>
         <Pressable
           onPress={() =>
@@ -100,17 +117,17 @@ export const HomeScreen: React.FC = () => {
       ) : null}
 
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Choose Device Mode</Text>
+        <Text style={styles.sectionTitle}>Choose Your Role</Text>
         <Text style={styles.sectionBody}>
-          Use one Android phone as Host and the second phone as Client on the same
-          Wi-Fi or mobile hotspot.
+          Use one phone to create a room, and the other phone to join and call
+          on the same Wi-Fi or mobile hotspot.
         </Text>
       </View>
 
       <Pressable
         onPress={handleHostPress}
         accessibilityRole="button"
-        accessibilityLabel="Host a Room. Let another nearby phone call you"
+        accessibilityLabel="Create a Room. Let another nearby phone call you"
         style={({ pressed }) => [
           styles.modeCard,
           styles.hostCard,
@@ -121,21 +138,21 @@ export const HomeScreen: React.FC = () => {
             <AstroIcon name="broadcast" size={22} color={Colors.primary} />
           </View>
           <View style={styles.modeBadge}>
-            <Text style={styles.modeBadgeText}>DEVICE A · SERVER</Text>
+            <Text style={styles.modeBadgeText}>DEVICE 1 · RECEIVE</Text>
           </View>
         </View>
-        <Text style={styles.modeTitle}>Host a Room</Text>
+        <Text style={styles.modeTitle}>Create a Room</Text>
         <Text style={styles.modeDesc}>
-          Open a local room on this phone so the other phone can find and call
+          Open a room on this phone so another nearby phone can find and call
           you over Wi-Fi.
         </Text>
-        <Text style={styles.modeAction}>Start Host Studio →</Text>
+        <Text style={styles.modeAction}>Open Room →</Text>
       </Pressable>
 
       <Pressable
         onPress={handleClientPress}
         accessibilityRole="button"
-        accessibilityLabel="Join a Room. Find and call a nearby Host phone"
+        accessibilityLabel="Join a Room. Find and call a nearby phone"
         style={({ pressed }) => [
           styles.modeCard,
           pressed && styles.cardPressed,
@@ -146,28 +163,30 @@ export const HomeScreen: React.FC = () => {
           </View>
           <View style={[styles.modeBadge, { backgroundColor: Colors.successSoft }]}>
             <Text style={[styles.modeBadgeText, { color: Colors.success }]}>
-              DEVICE B · CALLER
+              DEVICE 2 · CALLER
             </Text>
           </View>
         </View>
         <Text style={styles.modeTitle}>Join a Room</Text>
         <Text style={styles.modeDesc}>
-          Auto-discover nearby Hosts on your Wi-Fi or connect directly with IP
-          address and Room Code.
+          Find the nearby phone on your Wi-Fi or enter its IP address and Room
+          Code.
         </Text>
         <Text style={[styles.modeAction, { color: Colors.success }]}>
-          Find Nearby Host →
+          Find Room →
         </Text>
       </Pressable>
 
       <View style={styles.nameCard}>
-        <Text style={styles.nameLabel}>YOUR DEVICE DISPLAY NAME</Text>
+        <Text style={styles.nameLabel}>YOUR NAME</Text>
         <TextInput
           value={deviceName}
           onChangeText={setDeviceName}
-          placeholder="e.g. Pixel 8 Pro"
+          onFocus={() => setNameFocused(true)}
+          onBlur={() => setNameFocused(false)}
+          placeholder="Enter your name (e.g. Alex)"
           placeholderTextColor={Colors.textMuted}
-          accessibilityLabel="Your device display name"
+          accessibilityLabel="Your display name"
           maxLength={28}
           style={styles.nameInput}
         />

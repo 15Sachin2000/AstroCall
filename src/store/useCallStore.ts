@@ -347,7 +347,10 @@ export const useCallStore = create<CallStoreState>((set, get) => {
                 connection.status === 'FAILED'
               ) {
                 pendingTargetHost = null;
-                if (state.screen === 'PRE_CALL') {
+                if (
+                  state.screen === 'PRE_CALL' ||
+                  (state.screen === 'CALL_SUMMARY' && connection.status === 'DISCONNECTED')
+                ) {
                   nextScreen = 'CLIENT_CONNECT';
                   shouldResumeDiscovery = true;
                 } else if (

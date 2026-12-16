@@ -17,9 +17,9 @@ export const NetworkBanner: React.FC<NetworkBannerProps> = ({ network }) => {
         borderColor: 'rgba(239, 68, 68, 0.38)',
         title:
           network.transport === 'CELLULAR'
-            ? 'Cellular only — no local Wi-Fi or Hotspot'
-            : 'No local network detected',
-        subtitle: 'Connect both devices to the same Wi-Fi or Mobile Hotspot.',
+            ? 'Mobile data only — connect to Wi-Fi'
+            : 'No Wi-Fi or Hotspot connected',
+        subtitle: 'Connect both phones to the same Wi-Fi or Mobile Hotspot.',
         showWifiBtn: true,
       };
     }
@@ -29,8 +29,8 @@ export const NetworkBanner: React.FC<NetworkBannerProps> = ({ network }) => {
         dotColor: Colors.warning,
         bgColor: Colors.warningSoft,
         borderColor: 'rgba(245, 158, 11, 0.42)',
-        title: `${network.transport === 'HOTSPOT' ? 'Hotspot' : 'Wi-Fi'} · ${network.localIp} (VPN Active)`,
-        subtitle: 'Active VPN may block local LAN discovery & P2P audio/video.',
+        title: `${network.transport === 'HOTSPOT' ? 'Hotspot' : 'Wi-Fi'} · ${network.localIp} (VPN On)`,
+        subtitle: 'Turn off your VPN if the two phones cannot connect.',
         showWifiBtn: false,
       };
     }
@@ -41,9 +41,9 @@ export const NetworkBanner: React.FC<NetworkBannerProps> = ({ network }) => {
       borderColor: 'rgba(34, 197, 94, 0.32)',
       title:
         network.transport === 'HOTSPOT'
-          ? `Mobile Hotspot Ready · ${network.localIp}`
-          : `Wi-Fi Ready · ${network.localIp}`,
-      subtitle: 'Local P2P ready · Zero cloud servers',
+          ? `Hotspot Active · ${network.localIp}`
+          : `Wi-Fi Connected · ${network.localIp}`,
+      subtitle: 'Ready for nearby video calls without internet',
       showWifiBtn: false,
     };
   };

@@ -2,8 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +11,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NetworkBanner } from '../components/NetworkBanner';
+import { useKeyboardInset } from '../hooks/useKeyboardInset';
 import { useCallStore } from '../store/useCallStore';
 import { Colors, Radii, Spacing } from '../theme/tokens';
 
@@ -34,6 +33,18 @@ export const ClientConnectScreen: React.FC = () => {
   const [manualPort, setManualPort] = useState('8888');
   const [manualRoomId, setManualRoomId] = useState('');
   const didPrefillIp = useRef(Boolean(network.subnetPrefix));
+  const keyboardHeight = useKeyboardInset();
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [inputFocused, setInputFocused] = useState(false);
+
+  useEffect(() => {
+    if (keyboardHeight > 0 && inputFocused) {
+      const id = setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }, 60);
+      return () => clearTimeout(id);
+    }
+  }, [keyboardHeight, inputFocused]);
 
   useEffect(() => {
     if (!didPrefillIp.current && network.subnetPrefix) {
@@ -51,16 +62,17 @@ export const ClientConnectScreen: React.FC = () => {
   };
 
   return (
-    <KeyboardAvoidingView
+    <ScrollView
+      ref={scrollRef}
       style={styles.root}
-      behavior={Platform.OS === 'android' ? undefined : 'padding'}>
-      <ScrollView
-        style={styles.root}
-        contentContainerStyle={[
-          styles.content,
-          { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 28 },
-        ]}
-        keyboardShouldPersistTaps="handled">
+      contentContainerStyle={[
+        styles.content,
+        {
+          paddingTop: insets.top + 12,
+          paddingBottom: insets.bottom + 28 + keyboardHeight,
+        },
+      ]}
+      keyboardShouldPersistTaps="handled">
         <View style={styles.topBar}>
           <Pressable
             onPress={disconnectClient}
@@ -102,7 +114,7 @@ export const ClientConnectScreen: React.FC = () => {
 
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
-            <Text style={styles.eyebrow}>NEARBY HOSTS (ANDROID NSD)</Text>
+            <Text style={styles.eyebrow}>NEARBY PHONES ON WI-FI</Text>
             {isDiscovering ? (
               <ActivityIndicator size="small" color={Colors.primary} />
             ) : null}
@@ -115,7 +127,7 @@ export const ClientConnectScreen: React.FC = () => {
                   <View style={styles.hostMeta}>
                     <Text style={styles.hostName}>{host.hostName}</Text>
                     <Text style={styles.hostSub}>
-                      {host.ip}:{host.port} · Room {host.roomId}
+                      Room {host.roomId} · {host.ip}:{host.port}
                     </Text>
                   </View>
                   <Pressable
@@ -129,11 +141,11 @@ export const ClientConnectScreen: React.FC = () => {
                       )
                     }
                     accessibilityRole="button"
-                    accessibilityLabel={`Connect to ${host.hostName} at ${host.ip}`}
+                    accessibilityLabel={`Join ${host.hostName} room ${host.roomId}`}
                     accessibilityState={{ disabled: isConnecting }}
                     style={styles.connectPill}>
                     <Text style={styles.connectPillText}>
-                      {isConnecting ? '...' : 'Connect'}
+                      {isConnecting ? '...' : 'Join'}
                     </Text>
                   </Pressable>
                 </View>
@@ -143,19 +155,19 @@ export const ClientConnectScreen: React.FC = () => {
             <View style={styles.emptyDiscovery}>
               <Text style={styles.emptyTitle}>
                 {isDiscovering
-                  ? 'Scanning local network for Host devices...'
-                  : 'Discovery paused — tap Rescan or enter details below'}
+                  ? 'Looking for nearby rooms on your Wi-Fi...'
+                  : 'Search paused — tap Rescan or enter details below'}
               </Text>
               <Text style={styles.emptyHint}>
-                On Mobile Hotspot or routers that block mDNS, enter the IP &amp;
-                Room Code below.
+                Or enter the Wi-Fi Address and Room Code shown on the other
+                phone below.
               </Text>
             </View>
           )}
         </View>
 
         <View style={styles.sectionCard}>
-          <Text style={styles.eyebrow}>CONNECT MANUALLY (IP & ROOM CODE)</Text>
+          <Text style={styles.eyebrow}>ENTER ROOM DETAILS</Text>
 
           {recentHosts.length > 0 ? (
             <View style={styles.recentRow}>
@@ -168,7 +180,7 @@ export const ClientConnectScreen: React.FC = () => {
                     setManualRoomId(item.roomId);
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel={`Fill recent host ${item.hostName || item.ip}, room ${item.roomId}`}
+                  accessibilityLabel={`Fill recent room ${item.hostName || item.ip}, code ${item.roomId}`}
                   style={styles.recentChip}>
                   <Text style={styles.recentChipText}>
                     {item.hostName ? `${item.hostName} · ${item.roomId}` : `${item.ip} · ${item.roomId}`}
@@ -180,11 +192,13 @@ export const ClientConnectScreen: React.FC = () => {
 
           <View style={styles.inputRow}>
             <View style={styles.ipWrap}>
-              <Text style={styles.inputLabel}>Host IP Address</Text>
+              <Text style={styles.inputLabel}>Wi-Fi Address (IP)</Text>
               <View style={styles.inputWithClear}>
                 <TextInput
                   value={manualIp}
                   onChangeText={setManualIp}
+                  onFocus={() => setInputFocused(true)}
+                  onBlur={() => setInputFocused(false)}
                   placeholder="192.168.1.42"
                   placeholderTextColor={Colors.textMuted}
                   keyboardType="numeric"
@@ -208,6 +222,8 @@ export const ClientConnectScreen: React.FC = () => {
               <TextInput
                 value={manualPort}
                 onChangeText={setManualPort}
+                onFocus={() => setInputFocused(true)}
+                onBlur={() => setInputFocused(false)}
                 placeholder="8888"
                 placeholderTextColor={Colors.textMuted}
                 keyboardType="number-pad"
@@ -222,6 +238,8 @@ export const ClientConnectScreen: React.FC = () => {
             <TextInput
               value={manualRoomId}
               onChangeText={text => setManualRoomId(text.toUpperCase())}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
               placeholder="AK-7K9M"
               placeholderTextColor={Colors.textMuted}
               autoCapitalize="characters"
@@ -236,7 +254,7 @@ export const ClientConnectScreen: React.FC = () => {
             disabled={isConnecting}
             onPress={handleManualConnect}
             accessibilityRole="button"
-            accessibilityLabel="Connect to Host"
+            accessibilityLabel="Join Room"
             accessibilityState={{ disabled: isConnecting }}
             style={[
               styles.primaryBtn,
@@ -245,12 +263,11 @@ export const ClientConnectScreen: React.FC = () => {
             {isConnecting ? (
               <ActivityIndicator color={Colors.textPrimary} />
             ) : (
-              <Text style={styles.primaryBtnText}>Connect to Host</Text>
+              <Text style={styles.primaryBtnText}>Join Room</Text>
             )}
           </Pressable>
         </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    </ScrollView>
   );
 };
 

@@ -276,8 +276,8 @@ class CallForegroundService : Service() {
             startWithMode(
                 context,
                 MODE_HOST_IDLE,
-                "AstroCall Host Active · $roomId",
-                "Listening at $address — tap to open",
+                "AstroCall Room Open · $roomId",
+                "Ready at $address — tap to open",
             )
         }
 

@@ -31,12 +31,12 @@ export const HostLobbyScreen: React.FC = () => {
   const handleBack = () => {
     if (isListening || hasClient) {
       Alert.alert(
-        'Stop Host Server?',
-        'Leaving Host Studio will stop your local signaling server and disconnect any joined Client.',
+        'Close This Room?',
+        'Leaving will close your room and disconnect the other phone.',
         [
           { text: 'Stay', style: 'cancel' },
           {
-            text: 'Stop & Leave',
+            text: 'Close & Leave',
             style: 'destructive',
             onPress: () => leaveHostMode(),
           },
@@ -69,7 +69,7 @@ export const HostLobbyScreen: React.FC = () => {
           style={styles.backBtn}>
           <Text style={styles.backText}>← Back</Text>
         </Pressable>
-        <Text style={styles.screenTitle}>Host Studio</Text>
+        <Text style={styles.screenTitle}>Your Room</Text>
         <View
           style={[
             styles.statusPill,
@@ -82,7 +82,7 @@ export const HostLobbyScreen: React.FC = () => {
             ]}
           />
           <Text style={styles.pillText}>
-            {isListening ? 'SERVER ON' : server.status}
+            {isListening ? 'ROOM OPEN' : 'CLOSED'}
           </Text>
         </View>
       </View>
@@ -124,9 +124,9 @@ export const HostLobbyScreen: React.FC = () => {
 
         <View style={styles.detailsGrid}>
           <View style={styles.detailCell}>
-            <Text style={styles.detailLabel}>HOST IP ADDRESS</Text>
+            <Text style={styles.detailLabel}>WI-FI ADDRESS (IP)</Text>
             <Text style={styles.detailValue}>
-              {isListening ? server.ip : 'Not running'}
+              {isListening ? server.ip : 'Closed'}
             </Text>
           </View>
           <View style={styles.detailCell}>
@@ -152,15 +152,15 @@ export const HostLobbyScreen: React.FC = () => {
           <Text style={styles.nsdText}>
             {isListening
               ? server.nsdRegistered
-                ? 'Discoverable on nearby Wi-Fi (Android NSD)'
-                : 'Auto-discovery unavailable — Client can connect via IP & Room Code'
-              : 'Start the room so another phone can connect'}
+                ? 'Visible to nearby phones on this Wi-Fi'
+                : 'If not found automatically, enter the IP & Room Code on the other phone'
+              : 'Open the room so the other phone can connect'}
           </Text>
         </View>
       </View>
 
       <View style={styles.peerCard}>
-        <Text style={styles.eyebrow}>CONNECTED PEER</Text>
+        <Text style={styles.eyebrow}>CONNECTED PERSON</Text>
         {hasClient ? (
           <View style={styles.peerConnectedWrap}>
             <View style={styles.peerBadge}>
@@ -171,7 +171,7 @@ export const HostLobbyScreen: React.FC = () => {
             <View style={styles.peerTextWrap}>
               <Text style={styles.peerName}>{connection.peerName}</Text>
               <Text style={styles.peerSub}>
-                {connection.peerIp || 'Local LAN'} · Joined room {server.roomId}
+                Joined Room {server.roomId}
               </Text>
             </View>
             <View style={styles.readyTag}>
@@ -182,24 +182,23 @@ export const HostLobbyScreen: React.FC = () => {
           <View style={styles.waitingWrap}>
             <Text style={styles.waitingTitle}>
               {isListening
-                ? 'Waiting for Client device to join...'
-                : 'Server is currently stopped'}
+                ? 'Waiting for someone to join...'
+                : 'Your room is currently closed'}
             </Text>
             <Text style={styles.waitingSub}>
               {isListening
-                ? 'Open Join a Room on the second Android phone. Incoming calls will ring automatically here.'
-                : 'Tap Start Local Server below to listen for connections.'}
+                ? 'Have the other person open Join a Room on the same Wi-Fi or Hotspot. Incoming calls will ring here.'
+                : 'Tap Open Room below to let someone connect.'}
             </Text>
           </View>
         )}
       </View>
 
       <View style={styles.tipBox}>
-        <Text style={styles.tipTitle}>Hotspot Tip</Text>
+        <Text style={styles.tipTitle}>Not showing up automatically?</Text>
         <Text style={styles.tipText}>
-          Some mobile hotspots block mDNS discovery packets. If the Client
-          device does not see this room automatically, enter the IP address,
-          port, and Room Code manually.
+          Some mobile hotspots don’t support auto-search. Just enter the Wi-Fi
+          address, port, and Room Code shown above on the other phone.
         </Text>
       </View>
 
@@ -208,7 +207,7 @@ export const HostLobbyScreen: React.FC = () => {
         onPress={isListening ? stopHosting : startHosting}
         accessibilityRole="button"
         accessibilityLabel={
-          isListening ? 'Stop local server' : 'Start local server'
+          isListening ? 'Close room' : 'Open room'
         }
         accessibilityState={{ disabled: isBusy }}
         style={[
@@ -219,8 +218,8 @@ export const HostLobbyScreen: React.FC = () => {
           {isBusy
             ? 'Working...'
             : isListening
-            ? 'Stop Local Server'
-            : 'Start Local Server'}
+            ? 'Close Room'
+            : 'Open Room'}
         </Text>
       </Pressable>
     </ScrollView>

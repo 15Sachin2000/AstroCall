@@ -253,7 +253,15 @@ class CallCoordinator private constructor(private val appContext: Context) {
     }
 
     private fun stopLocalServerInternal() {
-        cleanupCallInternal(sendSignalReason = "SERVER_STOPPED", endReason = "Host stopped server", keepConnection = false)
+        val hadClient = signalingServer?.hasConnectedClient() == true
+        if (hadClient) {
+            signalingServer?.send(SignalMessage.RoomClosed("The host closed the room."))
+            try {
+                Thread.sleep(60)
+            } catch (_: Exception) {
+            }
+        }
+        cleanupCallInternal(sendSignalReason = "SERVER_STOPPED", endReason = "The host closed the room", keepConnection = false)
         nsdManager.unregisterHostService()
         signalingServer?.stop()
         signalingServer = null
@@ -659,14 +667,14 @@ class CallCoordinator private constructor(private val appContext: Context) {
             )
             if (activeCall) {
                 if (hostStopped) {
-                    cleanupCallInternal(sendSignalReason = null, endReason = "Host stopped server", keepConnection = false)
-                    emitError("E_HOST_STOPPED", "Host stopped the local server.", recoverable = true)
+                    cleanupCallInternal(sendSignalReason = null, endReason = "The host closed the room", keepConnection = false)
+                    emitError("E_HOST_STOPPED", "The host closed the room.", recoverable = true)
                 } else {
-                    enterReconnectingState("Connection lost — reconnecting...")
+                    enterReconnectingState("Connection lost — trying to reconnect...")
                     scheduleClientAutoReconnect()
                 }
             } else if (callSnapshot.state == CallState.OUTGOING_RINGING) {
-                cleanupCallInternal(sendSignalReason = null, endReason = "Host disconnected", keepConnection = false)
+                cleanupCallInternal(sendSignalReason = null, endReason = "The other phone disconnected", keepConnection = false)
                 synchronized(stateLock) {
                     updateConnectionState(
                         connectionState.copy(status = ConnectionStatus.FAILED, reason = reason)
@@ -680,11 +688,11 @@ class CallCoordinator private constructor(private val appContext: Context) {
                         ConnectionState(
                             role = Role.CLIENT,
                             status = ConnectionStatus.DISCONNECTED,
-                            reason = "Host stopped the local server.",
+                            reason = "The host closed the room.",
                         )
                     )
                 }
-                emitError("E_HOST_STOPPED", "Host stopped the local server.", recoverable = true)
+                emitError("E_HOST_STOPPED", "The host closed the room.", recoverable = true)
             } else if (connectionState.status == ConnectionStatus.ROOM_JOINED ||
                 connectionState.status == ConnectionStatus.RECONNECTING
             ) {
@@ -791,9 +799,9 @@ class CallCoordinator private constructor(private val appContext: Context) {
                         val fromInitial = callSnapshot.state == CallState.CONNECTING_MEDIA || reconnectingFromInitialConnect
                         val wsOpen = signalingClient.isConnected()
                         val msg = if (fromInitial) {
-                            "Direct P2P video path blocked or slow — retrying (try Mobile Hotspot if on shared Wi-Fi)..."
+                            "Having trouble connecting video — retrying..."
                         } else {
-                            "Media path dropped — attempting ICE restart..."
+                            "Connection dropped — trying to reconnect..."
                         }
                         enterReconnectingState(msg, initialConnectFailed = fromInitial)
                         if (role == Role.CLIENT) {
@@ -959,12 +967,32 @@ class CallCoordinator private constructor(private val appContext: Context) {
                 if (callSnapshot.callId.isNotEmpty() && callSnapshot.callId != msg.callId) return
                 val readable = when (msg.reason) {
                     "TIMEOUT" -> "No answer"
-                    "SERVER_STOPPED" -> "Host closed the room"
-                    "APP_TERMINATED" -> "Peer closed the app"
-                    "NETWORK_LOST" -> "Peer lost network connection"
-                    else -> "${connectionState.peerName.ifBlank { "Peer" }} ended the call"
+                    "SERVER_STOPPED" -> "The host closed the room"
+                    "APP_TERMINATED" -> "The other person closed the app"
+                    "NETWORK_LOST" -> "Connection lost"
+                    else -> "${connectionState.peerName.ifBlank { "The other person" }} ended the call"
                 }
                 cleanupCallInternal(sendSignalReason = null, endReason = readable, keepConnection = true)
+            }
+
+            is SignalMessage.RoomClosed -> {
+                cancelReconnectJobs()
+                val active = callSnapshot.state != CallState.IDLE && callSnapshot.state != CallState.ENDED
+                if (active) {
+                    cleanupCallInternal(sendSignalReason = null, endReason = msg.reason, keepConnection = false)
+                } else {
+                    webRtcEngine.stopLocalPreviewIfNotInCall()
+                    synchronized(stateLock) {
+                        updateConnectionState(
+                            ConnectionState(
+                                role = Role.CLIENT,
+                                status = ConnectionStatus.DISCONNECTED,
+                                reason = msg.reason,
+                            )
+                        )
+                    }
+                }
+                emitError("E_HOST_STOPPED", msg.reason, recoverable = true)
             }
 
             else -> Unit
@@ -1058,9 +1086,9 @@ class CallCoordinator private constructor(private val appContext: Context) {
             delay(RECONNECT_GRACE_MS)
             if (callSnapshot.state == CallState.RECONNECTING) {
                 val timeoutMsg = if (reconnectingFromInitialConnect) {
-                    "Direct P2P video could not connect on this Wi-Fi — try Mobile Hotspot"
+                    "Could not connect video on this Wi-Fi — try Mobile Hotspot"
                 } else {
-                    "Connection lost — reconnect timed out"
+                    "Connection lost — could not reconnect"
                 }
                 cleanupCallInternal(
                     sendSignalReason = "NETWORK_LOST",

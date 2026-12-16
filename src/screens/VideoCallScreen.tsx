@@ -116,8 +116,8 @@ const ReconnectBanner: React.FC<{
         {leftSec > 0
           ? reason
             ? `${reason} (${leftSec}s)`
-            : `Network interrupted — restoring local P2P link (${leftSec}s)...`
-          : 'Reconnect timed out — tap End Call if not closed.'}
+            : `Connection interrupted — reconnecting (${leftSec}s)...`
+          : 'Connection timed out — tap End Now'}
       </Text>
       <Pressable
         accessibilityRole="button"
@@ -148,7 +148,6 @@ export const VideoCallScreen: React.FC = () => {
   const [swapped, setSwapped] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [hudInteractionTick, setHudInteractionTick] = useState(0);
-  const [scaleType, setScaleType] = useState<'fill' | 'fit'>('fill');
   const [audioPickerVisible, setAudioPickerVisible] = useState(false);
   const [slowConnectHint, setSlowConnectHint] = useState(false);
 
@@ -216,14 +215,14 @@ export const VideoCallScreen: React.FC = () => {
               </Text>
             </View>
             <Text style={styles.ringTitle}>
-              {isConnecting ? 'Connecting Media...' : `Calling ${call.peerName || 'Host'}...`}
+              {isConnecting ? 'Connecting Video...' : `Calling ${call.peerName || 'Host'}...`}
             </Text>
             <Text style={styles.ringSub}>
               {isConnecting
                 ? slowConnectHint
-                  ? 'Taking longer than usual — make sure Wi-Fi does not isolate devices (or use Mobile Hotspot)'
-                  : 'Exchanging local WebRTC streams'
-                : 'Waiting for Host to accept'}
+                  ? 'Taking longer than usual — check that both phones are on the same Wi-Fi or try Mobile Hotspot'
+                  : 'Setting up audio & video'
+                : 'Ringing...'}
             </Text>
           </View>
 
@@ -258,7 +257,7 @@ export const VideoCallScreen: React.FC = () => {
           <RtcVideoView
             streamRole={mainRole}
             mirror={mainMirror}
-            scaleType={scaleType}
+            scaleType="fill"
             style={StyleSheet.absoluteFill}
           />
         ) : (
@@ -314,19 +313,6 @@ export const VideoCallScreen: React.FC = () => {
                 reconnectDeadlineMs={call.reconnectDeadlineMs}
               />
             </View>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Switch video scaling, currently ${scaleType}`}
-              onPress={() => {
-                setScaleType(s => (s === 'fill' ? 'fit' : 'fill'));
-                bumpHud();
-              }}
-              style={styles.aspectBtn}>
-              <Text style={styles.aspectText}>
-                {scaleType === 'fill' ? 'Fill' : 'Fit'}
-              </Text>
-            </Pressable>
           </View>
 
           <View style={styles.chipsRow}>
@@ -579,19 +565,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
-  },
-  aspectBtn: {
-    backgroundColor: Colors.hudGlass,
-    borderWidth: 1,
-    borderColor: Colors.hudBorder,
-    borderRadius: Radii.pill,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: 7,
-  },
-  aspectText: {
-    color: Colors.textPrimary,
-    fontSize: 12,
-    fontWeight: '700',
   },
   chipsRow: {
     flexDirection: 'row',

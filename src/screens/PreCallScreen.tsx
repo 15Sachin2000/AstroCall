@@ -97,12 +97,12 @@ export const PreCallScreen: React.FC = () => {
           ) : null}
 
           <Text style={styles.readyTitle}>
-            {isReconnecting ? 'Connection Interrupted' : 'Ready for Video Call'}
+            {isReconnecting ? 'Connection Interrupted' : 'Ready to Call'}
           </Text>
           <Text style={styles.readySub}>
             {isReconnecting
-              ? 'Waiting for local Wi-Fi link to recover...'
-              : `Direct peer-to-peer WebRTC link over ${connection.peerIp || 'local Wi-Fi'}`}
+              ? 'Waiting for your Wi-Fi connection to return...'
+              : 'Both phones are connected over the same Wi-Fi'}
           </Text>
 
           <Pressable
