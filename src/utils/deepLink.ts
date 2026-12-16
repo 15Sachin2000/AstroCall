@@ -1,6 +1,9 @@
 export const LATEST_APK_DOWNLOAD_URL =
   'https://github.com/15Sachin2000/AstroCall/releases/latest';
 
+export const PUBLIC_INVITE_BASE_URL =
+  'https://15sachin2000.github.io/AstroCall/join/';
+
 export interface DeepLinkInvite {
   ip: string;
   port: number;
@@ -41,7 +44,7 @@ function parseQueryParams(query: string): Record<string, string> {
   return out;
 }
 
-export function buildJoinDeepLink(invite: DeepLinkInvite): string {
+function buildQueryString(invite: DeepLinkInvite): string {
   const params = [
     `ip=${encodeURIComponent(invite.ip.trim())}`,
     `port=${encodeURIComponent(String(invite.port || 8888))}`,
@@ -50,19 +53,24 @@ export function buildJoinDeepLink(invite: DeepLinkInvite): string {
   if (invite.hostName.trim()) {
     params.push(`host=${encodeURIComponent(invite.hostName.trim())}`);
   }
-  return `astrocall://join?${params.join('&')}`;
+  return params.join('&');
+}
+
+export function buildJoinDeepLink(invite: DeepLinkInvite): string {
+  return `astrocall://join?${buildQueryString(invite)}`;
+}
+
+export function buildShareInviteUrl(invite: DeepLinkInvite): string {
+  return `${PUBLIC_INVITE_BASE_URL}?${buildQueryString(invite)}`;
 }
 
 export function buildShareInviteMessage(invite: DeepLinkInvite): string {
-  const link = buildJoinDeepLink(invite);
+  const link = buildShareInviteUrl(invite);
   return [
     'Join my AstroCall video call!',
     '',
-    'Tap to join automatically (if installed):',
+    'Tap to join (or install the app):',
     link,
-    '',
-    "Don't have AstroCall installed? Download the app here:",
-    LATEST_APK_DOWNLOAD_URL,
     '',
     'Or enter manually on the same Wi-Fi / Hotspot:',
     `Wi-Fi Address: ${invite.ip}`,
@@ -74,7 +82,7 @@ export function buildShareInviteMessage(invite: DeepLinkInvite): string {
 export function parseJoinDeepLink(rawUrl: string): ParsedDeepLinkResult | null {
   const trimmed = (rawUrl || '').trim();
   const isAstroScheme = /^astrocall:\/\/join(?:[/?#]|$)/i.test(trimmed);
-  const isHttpJoin = /^https?:\/\/[^/]+\/(?:[^?#]*\/)?join(?:[?#]|$)/i.test(trimmed);
+  const isHttpJoin = /^https?:\/\/[^/]+\/(?:[^?#]*\/)?join\/?(?:[?#]|$)/i.test(trimmed);
   if (!isAstroScheme && !isHttpJoin) {
     return null;
   }

@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Join AstroCall Video Room</title>
+    <meta
+      name="description"
+      content="Open this AstroCall local Wi-Fi video call invite in the Android app or download the latest APK."
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b1220;
+        --card: #131d31;
+        --border: rgba(148, 163, 184, 0.22);
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --primary: #3b82f6;
+        --primary-hover: #2563eb;
+        --accent: #10b981;
+        --surface: #0f172a;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+          Helvetica, Arial, sans-serif;
+        background: radial-gradient(circle at top, #172554 0%, var(--bg) 55%);
+        color: var(--text);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .card {
+        width: 100%;
+        max-width: 440px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 24px;
+        box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45);
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        background: rgba(16, 185, 129, 0.14);
+        border: 1px solid rgba(16, 185, 129, 0.35);
+        color: #6ee7b7;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 6px 12px;
+        border-radius: 999px;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+      h1 {
+        margin: 16px 0 8px;
+        font-size: 24px;
+        line-height: 1.25;
+      }
+      .subtitle {
+        margin: 0 0 20px;
+        color: var(--muted);
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .details {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 14px 16px;
+        margin-bottom: 20px;
+        display: grid;
+        gap: 10px;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        font-size: 14px;
+      }
+      .label {
+        color: var(--muted);
+      }
+      .value {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+          monospace;
+        font-weight: 600;
+        color: var(--text);
+        word-break: break-all;
+      }
+      .btn {
+        display: block;
+        width: 100%;
+        text-align: center;
+        text-decoration: none;
+        border: none;
+        border-radius: 12px;
+        padding: 14px 18px;
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s ease, opacity 0.15s ease;
+      }
+      .btn-primary {
+        background: var(--primary);
+        color: #fff;
+        margin-bottom: 12px;
+      }
+      .btn-primary:hover {
+        background: var(--primary-hover);
+      }
+      .btn-secondary {
+        background: rgba(148, 163, 184, 0.12);
+        border: 1px solid var(--border);
+        color: var(--text);
+        margin-bottom: 10px;
+        font-size: 14px;
+        padding: 12px 16px;
+      }
+      .hint {
+        margin: 14px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.5;
+        text-align: center;
+      }
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="badge"><span class="dot"></span>Local Wi-Fi Video Call</div>
+      <h1 id="heading">Join AstroCall Room</h1>
+      <p class="subtitle" id="subtitle">
+        Make sure both phones are on the same Wi-Fi network or Mobile Hotspot.
+      </p>
+
+      <section class="details" id="detailsCard">
+        <div class="row">
+          <span class="label">Host</span>
+          <span class="value" id="hostVal">—</span>
+        </div>
+        <div class="row">
+          <span class="label">Room Code</span>
+          <span class="value" id="roomVal">—</span>
+        </div>
+        <div class="row">
+          <span class="label">Wi-Fi Address</span>
+          <span class="value" id="ipVal">—</span>
+        </div>
+        <div class="row">
+          <span class="label">Port</span>
+          <span class="value" id="portVal">8888</span>
+        </div>
+      </section>
+
+      <a class="btn btn-primary" id="openAppBtn" href="#">Open in AstroCall</a>
+      <a
+        class="btn btn-secondary"
+        id="downloadBtn"
+        href="https://github.com/15Sachin2000/AstroCall/releases/latest"
+        >Download AstroCall APK (Android)</a
+      >
+      <button class="btn btn-secondary" id="copyBtn" type="button">
+        Copy Room Details
+      </button>
+
+      <p class="hint" id="hint">
+        Don't have the app yet? Download and install the APK above, then return
+        to this page and tap <strong>Open in AstroCall</strong>.
+      </p>
+    </main>
+
+    <script>
+      (function () {
+        var APK_URL =
+          'https://github.com/15Sachin2000/AstroCall/releases/latest';
+        var params = new URLSearchParams(window.location.search || '');
+        var rawIp = (params.get('ip') || '').trim();
+        var rawPort = parseInt((params.get('port') || '8888').trim(), 10);
+        var port =
+          Number.isFinite(rawPort) && rawPort >= 1024 && rawPort <= 65535
+            ? rawPort
+            : 8888;
+        var room = (params.get('room') || params.get('roomId') || '')
+          .trim()
+          .toUpperCase();
+        var host = (
+          params.get('host') ||
+          params.get('hostName') ||
+          params.get('name') ||
+          ''
+        ).trim();
+
+        function isValidIpv4(v) {
+          var parts = v.split('.');
+          if (parts.length !== 4) return false;
+          return parts.every(function (p) {
+            if (!/^\d{1,3}$/.test(p)) return false;
+            var n = Number(p);
+            return n >= 0 && n <= 255;
+          });
+        }
+
+        var ip = isValidIpv4(rawIp) ? rawIp : '';
+        document.getElementById('hostVal').textContent = host || ip || 'Host Phone';
+        document.getElementById('roomVal').textContent = room || 'Not provided';
+        document.getElementById('ipVal').textContent = ip || 'Not provided';
+        document.getElementById('portVal').textContent = String(port);
+
+        if (host) {
+          document.getElementById('heading').textContent =
+            'Join ' + host + "'s Call";
+        }
+
+        var queryParts = [];
+        if (ip) queryParts.push('ip=' + encodeURIComponent(ip));
+        queryParts.push('port=' + encodeURIComponent(String(port)));
+        if (room) queryParts.push('room=' + encodeURIComponent(room));
+        if (host) queryParts.push('host=' + encodeURIComponent(host));
+        var query = queryParts.join('&');
+
+        var astroSchemeUrl = 'astrocall://join' + (query ? '?' + query : '');
+        var isAndroid = /Android/i.test(navigator.userAgent || '');
+        var intentUrl =
+          'intent://join' +
+          (query ? '?' + query : '') +
+          '#Intent;scheme=astrocall;package=com.astrocall;S.browser_fallback_url=' +
+          encodeURIComponent(APK_URL) +
+          ';end';
+
+        var openBtn = document.getElementById('openAppBtn');
+        openBtn.setAttribute('href', isAndroid ? intentUrl : astroSchemeUrl);
+
+        if (!ip || !room) {
+          document.getElementById('subtitle').textContent =
+            'This invite link looks incomplete, but you can still open AstroCall or install the latest APK below.';
+          openBtn.textContent = 'Open AstroCall';
+          openBtn.setAttribute(
+            'href',
+            isAndroid
+              ? 'intent://join#Intent;scheme=astrocall;package=com.astrocall;S.browser_fallback_url=' +
+                  encodeURIComponent(APK_URL) +
+                  ';end'
+              : 'astrocall://join'
+          );
+        }
+
+        var copyBtn = document.getElementById('copyBtn');
+        copyBtn.addEventListener('click', function () {
+          var text =
+            'Wi-Fi Address: ' +
+            (ip || '') +
+            '\nPort: ' +
+            port +
+            '\nRoom Code: ' +
+            (room || '');
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(
+              function () {
+                copyBtn.textContent = 'Copied Room Details';
+                setTimeout(function () {
+                  copyBtn.textContent = 'Copy Room Details';
+                }, 2000);
+              },
+              function () {
+                copyBtn.textContent = 'Copy Manually Above';
+              }
+            );
+          } else {
+            copyBtn.textContent = 'Copy Manually Above';
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

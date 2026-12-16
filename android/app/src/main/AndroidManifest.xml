@@ -54,6 +54,15 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="astrocall" android:host="join" />
         </intent-filter>
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data
+                android:scheme="https"
+                android:host="15sachin2000.github.io"
+                android:pathPrefix="/AstroCall/join" />
+        </intent-filter>
       </activity>
 
       <service
