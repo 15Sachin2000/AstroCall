@@ -32,7 +32,10 @@ class CallForegroundService : Service() {
         when (intent?.action) {
             ACTION_END_CALL -> {
                 CallCoordinator.getInstance(applicationContext).endCallFromNotification()
-                stopSelfSafely()
+                return START_NOT_STICKY
+            }
+            ACTION_DECLINE_CALL -> {
+                CallCoordinator.getInstance(applicationContext).rejectCall("USER_DECLINED")
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
@@ -40,11 +43,12 @@ class CallForegroundService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "AstroCall Video Call"
-                val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Local P2P call active"
-                ensureNotificationChannel()
-                val notification = buildNotification(title, text)
-                val fgsType = computeAllowedForegroundServiceType()
+                val mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_CALL
+                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "AstroCall"
+                val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Local P2P session active"
+                ensureNotificationChannels()
+                val notification = buildNotification(mode, title, text)
+                val fgsType = computeAllowedForegroundServiceType(mode)
                 try {
                     ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
                 } catch (e: Exception) {
@@ -60,7 +64,11 @@ class CallForegroundService : Service() {
                         startForeground(NOTIFICATION_ID, notification)
                     }
                 }
-                acquireLocks()
+                if (mode == MODE_CALL) {
+                    acquireLocks()
+                } else {
+                    releaseLocks()
+                }
                 return START_NOT_STICKY
             }
         }
@@ -77,41 +85,53 @@ class CallForegroundService : Service() {
         super.onDestroy()
     }
 
-    private fun computeAllowedForegroundServiceType(): Int {
+    private fun computeAllowedForegroundServiceType(mode: String): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
         var mask = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-        val hasCam = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-        val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (hasCam && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-        }
-        if (hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        if (mode == MODE_CALL) {
+            val hasCam = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+            val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (hasCam && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
+            if (hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
         }
         return mask
     }
 
-    private fun ensureNotificationChannel() {
+    private fun ensureNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
-            val existing = nm.getNotificationChannel(CHANNEL_ID)
-            if (existing == null) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
+            if (nm.getNotificationChannel(CHANNEL_CALL) == null) {
+                val callChannel = NotificationChannel(
+                    CHANNEL_CALL,
                     "Active Video Calls",
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "Keeps local peer-to-peer audio & video alive during calls"
+                    description = "Keeps local peer-to-peer audio & video alive"
                     setShowBadge(false)
                 }
-                nm.createNotificationChannel(channel)
+                nm.createNotificationChannel(callChannel)
+            }
+            if (nm.getNotificationChannel(CHANNEL_INCOMING) == null) {
+                val incomingChannel = NotificationChannel(
+                    CHANNEL_INCOMING,
+                    "Incoming Video Calls",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Alerts when a nearby peer initiates a video call"
+                    setShowBadge(true)
+                }
+                nm.createNotificationChannel(incomingChannel)
             }
         }
     }
 
-    private fun buildNotification(title: String, text: String): Notification {
+    private fun buildNotification(mode: String, title: String, text: String): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -122,26 +142,62 @@ class CallForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val endIntent = Intent(this, CallForegroundService::class.java).apply {
-            action = ACTION_END_CALL
+        return when (mode) {
+            MODE_INCOMING -> {
+                val declineIntent = Intent(this, CallForegroundService::class.java).apply {
+                    action = ACTION_DECLINE_CALL
+                }
+                val declinePending = PendingIntent.getService(
+                    this,
+                    102,
+                    declineIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                NotificationCompat.Builder(this, CHANNEL_INCOMING)
+                    .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setOngoing(true)
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setContentIntent(openPending)
+                    .setFullScreenIntent(openPending, true)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", declinePending)
+                    .addAction(android.R.drawable.ic_menu_call, "Answer", openPending)
+                    .build()
+            }
+            MODE_HOST_IDLE -> {
+                NotificationCompat.Builder(this, CHANNEL_CALL)
+                    .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setOngoing(true)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .setContentIntent(openPending)
+                    .build()
+            }
+            else -> {
+                val endIntent = Intent(this, CallForegroundService::class.java).apply {
+                    action = ACTION_END_CALL
+                }
+                val endPending = PendingIntent.getService(
+                    this,
+                    101,
+                    endIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                NotificationCompat.Builder(this, CHANNEL_CALL)
+                    .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setOngoing(true)
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .setContentIntent(openPending)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "End Call", endPending)
+                    .build()
+            }
         }
-        val endPending = PendingIntent.getService(
-            this,
-            101,
-            endIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(openPending)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "End Call", endPending)
-            .build()
     }
 
     private fun acquireLocks() {
@@ -199,22 +255,51 @@ class CallForegroundService : Service() {
 
     companion object {
         private const val TAG = "CallForegroundService"
-        private const val CHANNEL_ID = "astrocall_active_call"
+        private const val CHANNEL_CALL = "astrocall_active_call"
+        private const val CHANNEL_INCOMING = "astrocall_incoming_call"
         private const val NOTIFICATION_ID = 4201
+        private const val EXTRA_MODE = "extra_mode"
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_TEXT = "extra_text"
+        private const val MODE_CALL = "CALL"
+        private const val MODE_HOST_IDLE = "HOST_IDLE"
+        private const val MODE_INCOMING = "INCOMING"
         private const val ACTION_STOP = "com.astrocall.action.STOP_SERVICE"
         private const val ACTION_END_CALL = "com.astrocall.action.END_CALL"
+        private const val ACTION_DECLINE_CALL = "com.astrocall.action.DECLINE_CALL"
 
         fun start(context: Context, title: String, text: String) {
+            startWithMode(context, MODE_CALL, title, text)
+        }
+
+        fun startHostIdle(context: Context, roomId: String, address: String) {
+            startWithMode(
+                context,
+                MODE_HOST_IDLE,
+                "AstroCall Host Active · $roomId",
+                "Listening at $address — tap to open",
+            )
+        }
+
+        fun showIncomingCall(context: Context, callerName: String, roomId: String) {
+            startWithMode(
+                context,
+                MODE_INCOMING,
+                "Incoming Video Call · $callerName",
+                "Room $roomId — Tap to answer",
+            )
+        }
+
+        private fun startWithMode(context: Context, mode: String, title: String, text: String) {
             val intent = Intent(context, CallForegroundService::class.java).apply {
+                putExtra(EXTRA_MODE, mode)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_TEXT, text)
             }
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: Exception) {
-                Log.w(TAG, "Failed starting CallForegroundService: ${e.message}")
+                Log.w(TAG, "Failed starting CallForegroundService ($mode): ${e.message}")
             }
         }
 

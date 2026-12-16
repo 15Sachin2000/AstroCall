@@ -67,6 +67,8 @@ export const NetworkBanner: React.FC<NetworkBannerProps> = ({ network }) => {
         {meta.showWifiBtn ? (
           <Pressable
             onPress={() => AstroCallNative.openWifiSettings().catch(() => undefined)}
+            accessibilityRole="button"
+            accessibilityLabel="Open Wi-Fi settings"
             style={styles.wifiBtn}>
             <Text style={styles.wifiBtnText}>Wi-Fi</Text>
           </Pressable>

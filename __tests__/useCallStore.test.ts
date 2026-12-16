@@ -1,4 +1,13 @@
-import { useCallStore } from '../src/store/useCallStore';
+import { AstroCallNative } from '../src/native/AstroCallNative';
+import type { CallSnapshot, ConnectionState } from '../src/native/types';
+import { deriveScreenFromState, useCallStore } from '../src/store/useCallStore';
+
+type CallbackMap = {
+  connection?: (c: ConnectionState) => void;
+  call?: (c: CallSnapshot) => void;
+};
+
+const nativeCallbacks: CallbackMap = {};
 
 jest.mock('../src/native/AstroCallNative', () => ({
   AstroCallNative: {
@@ -46,9 +55,15 @@ jest.mock('../src/native/AstroCallNative', () => ({
     onServerStateChanged: jest.fn(() => ({ remove: jest.fn() })),
     onHostDiscovered: jest.fn(() => ({ remove: jest.fn() })),
     onHostLost: jest.fn(() => ({ remove: jest.fn() })),
-    onConnectionStateChanged: jest.fn(() => ({ remove: jest.fn() })),
+    onConnectionStateChanged: jest.fn((cb: (c: ConnectionState) => void) => {
+      nativeCallbacks.connection = cb;
+      return { remove: jest.fn() };
+    }),
     onIncomingCall: jest.fn(() => ({ remove: jest.fn() })),
-    onCallStateChanged: jest.fn(() => ({ remove: jest.fn() })),
+    onCallStateChanged: jest.fn((cb: (c: CallSnapshot) => void) => {
+      nativeCallbacks.call = cb;
+      return { remove: jest.fn() };
+    }),
     onRemoteMediaStateChanged: jest.fn(() => ({ remove: jest.fn() })),
     onAudioRouteChanged: jest.fn(() => ({ remove: jest.fn() })),
     onNetworkStatusChanged: jest.fn(() => ({ remove: jest.fn() })),
@@ -56,13 +71,40 @@ jest.mock('../src/native/AstroCallNative', () => ({
   },
 }));
 
+const baseCall: CallSnapshot = {
+  state: 'IDLE',
+  callId: '',
+  peerName: '',
+  isMicEnabled: true,
+  isCameraEnabled: true,
+  cameraFacing: 'front',
+  endReason: '',
+};
+
 describe('useCallStore', () => {
   beforeEach(() => {
+    jest.clearAllMocks();
+    nativeCallbacks.connection = undefined;
+    nativeCallbacks.call = undefined;
     useCallStore.setState({
       screen: 'HOME',
       selectedRole: 'NONE',
       discoveredHosts: [],
+      isDiscovering: false,
       recentHosts: [],
+      pendingTargetHost: null,
+      incomingCall: null,
+      callStartedAtMs: null,
+      lastCallDurationSec: 0,
+      lastError: null,
+      connection: {
+        role: 'NONE',
+        status: 'DISCONNECTED',
+        peerName: '',
+        peerIp: '',
+        roomId: '',
+      },
+      call: baseCall,
     });
   });
 
@@ -75,16 +117,116 @@ describe('useCallStore', () => {
     expect(state.server.roomId).toBe('AK-7K9M');
   });
 
-  test('connectToHost deduplicates recent hosts up to 3 items', async () => {
-    const store = useCallStore.getState();
-    await store.connectToHost('192.168.1.10', 8888, 'ak-1111', 'Phone 1');
-    await store.connectToHost('192.168.1.11', 8888, 'ak-2222', 'Phone 2');
-    await store.connectToHost('192.168.1.10', 8888, 'ak-1111', 'Phone 1');
+  test('D11: recentHosts saves and deduplicates only after ROOM_JOINED, never on FAILED', async () => {
+    const detach = useCallStore.getState().attachNativeListeners();
+    await useCallStore.getState().enterClientMode();
+
+    await useCallStore.getState().connectToHost('192.168.1.99', 8888, 'ak-0000', 'Bad Host');
+    expect(useCallStore.getState().recentHosts).toHaveLength(0);
+
+    nativeCallbacks.connection?.({
+      role: 'CLIENT',
+      status: 'FAILED',
+      peerName: '',
+      peerIp: '192.168.1.99',
+      roomId: 'AK-0000',
+      reason: 'Wrong Room Code',
+    });
+    expect(useCallStore.getState().recentHosts).toHaveLength(0);
+    expect(AstroCallNative.startDiscovery).toHaveBeenCalledTimes(2);
+    expect(useCallStore.getState().isDiscovering).toBe(true);
+
+    await useCallStore.getState().connectToHost('192.168.1.10', 8888, 'ak-1111', 'Phone 1');
+    nativeCallbacks.connection?.({
+      role: 'CLIENT',
+      status: 'ROOM_JOINED',
+      peerName: 'Phone 1 Real',
+      peerIp: '192.168.1.10',
+      roomId: 'AK-1111',
+    });
+    expect(useCallStore.getState().screen).toBe('PRE_CALL');
+    expect(useCallStore.getState().recentHosts).toHaveLength(1);
+    expect(useCallStore.getState().recentHosts[0].hostName).toBe('Phone 1 Real');
+
+    await useCallStore.getState().connectToHost('192.168.1.11', 8888, 'ak-2222', 'Phone 2');
+    nativeCallbacks.connection?.({
+      role: 'CLIENT',
+      status: 'ROOM_JOINED',
+      peerName: 'Phone 2',
+      peerIp: '192.168.1.11',
+      roomId: 'AK-2222',
+    });
+    await useCallStore.getState().connectToHost('192.168.1.10', 8888, 'ak-1111', 'Phone 1');
+    nativeCallbacks.connection?.({
+      role: 'CLIENT',
+      status: 'ROOM_JOINED',
+      peerName: 'Phone 1 Updated',
+      peerIp: '192.168.1.10',
+      roomId: 'AK-1111',
+    });
 
     const recent = useCallStore.getState().recentHosts;
     expect(recent).toHaveLength(2);
     expect(recent[0].ip).toBe('192.168.1.10');
     expect(recent[0].roomId).toBe('AK-1111');
+    detach();
+  });
+
+  test('D3: leaving PRE_CALL on FAILED or DISCONNECTED returns to CLIENT_CONNECT and resumes discovery', async () => {
+    const detach = useCallStore.getState().attachNativeListeners();
+    useCallStore.setState({
+      selectedRole: 'CLIENT',
+      screen: 'PRE_CALL',
+      isDiscovering: false,
+    });
+
+    nativeCallbacks.connection?.({
+      role: 'CLIENT',
+      status: 'FAILED',
+      peerName: '',
+      peerIp: '192.168.1.10',
+      roomId: 'AK-1111',
+      reason: 'Host stopped local server',
+    });
+
+    expect(useCallStore.getState().screen).toBe('CLIENT_CONNECT');
+    expect(useCallStore.getState().isDiscovering).toBe(true);
+    expect(AstroCallNative.startDiscovery).toHaveBeenCalledTimes(1);
+    detach();
+  });
+
+  test('call lifecycle transitions drive VIDEO_CALL -> CALL_SUMMARY cleanly', () => {
+    const detach = useCallStore.getState().attachNativeListeners();
+    useCallStore.setState({
+      selectedRole: 'CLIENT',
+      screen: 'PRE_CALL',
+    });
+
+    nativeCallbacks.call?.({ ...baseCall, state: 'OUTGOING_RINGING', callId: 'c1' });
+    expect(useCallStore.getState().screen).toBe('VIDEO_CALL');
+
+    nativeCallbacks.call?.({ ...baseCall, state: 'IN_CALL', callId: 'c1' });
+    expect(useCallStore.getState().screen).toBe('VIDEO_CALL');
+    expect(useCallStore.getState().callStartedAtMs).not.toBeNull();
+
+    nativeCallbacks.call?.({
+      ...baseCall,
+      state: 'ENDED',
+      callId: 'c1',
+      endReason: 'Call ended',
+    });
+    expect(useCallStore.getState().screen).toBe('CALL_SUMMARY');
+    detach();
+  });
+
+  test('deriveScreenFromState maps snapshots deterministically', () => {
+    expect(deriveScreenFromState('NONE', 'DISCONNECTED', 'IDLE', 'HOME')).toBe('HOME');
+    expect(deriveScreenFromState('HOST', 'DISCONNECTED', 'IDLE', 'HOME')).toBe('HOST_LOBBY');
+    expect(deriveScreenFromState('CLIENT', 'ROOM_JOINED', 'IDLE', 'CLIENT_CONNECT')).toBe('PRE_CALL');
+    expect(deriveScreenFromState('CLIENT', 'RECONNECTING', 'IDLE', 'PRE_CALL')).toBe('PRE_CALL');
+    expect(deriveScreenFromState('CLIENT', 'FAILED', 'IDLE', 'PRE_CALL')).toBe('CLIENT_CONNECT');
+    expect(deriveScreenFromState('HOST', 'ROOM_JOINED', 'IN_CALL', 'HOST_LOBBY')).toBe('VIDEO_CALL');
+    expect(deriveScreenFromState('CLIENT', 'ROOM_JOINED', 'ENDED', 'VIDEO_CALL')).toBe('CALL_SUMMARY');
   });
 
   test('media toggles update call state accurately', async () => {

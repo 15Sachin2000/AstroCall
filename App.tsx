@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { AppState, StatusBar, StyleSheet, View } from 'react-native';
+import { Alert, AppState, BackHandler, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { IncomingCallModal } from './src/components/IncomingCallModal';
 import { PermissionSheet } from './src/components/PermissionSheet';
@@ -17,6 +17,8 @@ function AppRoot() {
   const attachNativeListeners = useCallStore(s => s.attachNativeListeners);
   const hydrateFromNative = useCallStore(s => s.hydrateFromNative);
   const refreshNetwork = useCallStore(s => s.refreshNetwork);
+  const refreshPermissions = useCallStore(s => s.refreshPermissions);
+  const hidePermissionSheet = useCallStore(s => s.hidePermissionSheet);
 
   useEffect(() => {
     const detach = attachNativeListeners();
@@ -25,6 +27,13 @@ function AppRoot() {
     const appStateSub = AppState.addEventListener('change', state => {
       if (state === 'active') {
         refreshNetwork().catch(() => undefined);
+        refreshPermissions()
+          .then(updated => {
+            if (updated.allCoreGranted) {
+              hidePermissionSheet();
+            }
+          })
+          .catch(() => undefined);
       }
     });
 
@@ -32,7 +41,86 @@ function AppRoot() {
       appStateSub.remove();
       detach();
     };
-  }, [attachNativeListeners, hydrateFromNative, refreshNetwork]);
+  }, [
+    attachNativeListeners,
+    hidePermissionSheet,
+    hydrateFromNative,
+    refreshNetwork,
+    refreshPermissions,
+  ]);
+
+  useEffect(() => {
+    const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const state = useCallStore.getState();
+
+      if (state.permissionSheetVisible) {
+        state.hidePermissionSheet();
+        return true;
+      }
+
+      if (state.incomingCall) {
+        state.rejectIncomingCall();
+        return true;
+      }
+
+      switch (state.screen) {
+        case 'VIDEO_CALL':
+          if (state.call.state === 'OUTGOING_RINGING') {
+            state.cancelOutgoingCall();
+          } else {
+            Alert.alert('End Video Call?', 'Do you want to end the current call?', [
+              { text: 'Stay', style: 'cancel' },
+              {
+                text: 'End Call',
+                style: 'destructive',
+                onPress: () => state.endActiveCall(),
+              },
+            ]);
+          }
+          return true;
+
+        case 'PRE_CALL':
+          state.disconnectClient();
+          return true;
+
+        case 'CLIENT_CONNECT':
+          state.disconnectClient();
+          return true;
+
+        case 'HOST_LOBBY':
+          if (
+            state.server.status === 'LISTENING' ||
+            state.connection.status === 'ROOM_JOINED'
+          ) {
+            Alert.alert(
+              'Stop Host Server?',
+              'Leaving Host Studio will stop your local server and disconnect any joined Client.',
+              [
+                { text: 'Stay', style: 'cancel' },
+                {
+                  text: 'Stop & Leave',
+                  style: 'destructive',
+                  onPress: () => state.leaveHostMode(),
+                },
+              ],
+            );
+          } else {
+            state.leaveHostMode();
+          }
+          return true;
+
+        case 'CALL_SUMMARY':
+          state.dismissCallSummary();
+          return true;
+
+        case 'HOME':
+        default:
+          return false;
+      }
+    });
+
+    return () => backSub.remove();
+  }, []);
 
   const renderScreen = () => {
     switch (screen) {

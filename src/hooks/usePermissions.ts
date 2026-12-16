@@ -1,5 +1,5 @@
-import { useCallback, useEffect } from 'react';
-import { AppState, PermissionsAndroid, Platform } from 'react-native';
+import { useCallback } from 'react';
+import { PermissionsAndroid, Platform } from 'react-native';
 import { AstroCallNative } from '../native/AstroCallNative';
 import { useCallStore } from '../store/useCallStore';
 
@@ -8,22 +8,6 @@ export function usePermissions() {
   const refreshPermissions = useCallStore(s => s.refreshPermissions);
   const showPermissionSheet = useCallStore(s => s.showPermissionSheet);
   const hidePermissionSheet = useCallStore(s => s.hidePermissionSheet);
-
-  useEffect(() => {
-    refreshPermissions().catch(() => undefined);
-    const sub = AppState.addEventListener('change', nextState => {
-      if (nextState === 'active') {
-        refreshPermissions()
-          .then(updated => {
-            if (updated.allCoreGranted) {
-              hidePermissionSheet();
-            }
-          })
-          .catch(() => undefined);
-      }
-    });
-    return () => sub.remove();
-  }, [hidePermissionSheet, refreshPermissions]);
 
   const requestCallPermissions = useCallback(
     async (reason = 'Camera and microphone access are needed for two-way video calling.'): Promise<boolean> => {

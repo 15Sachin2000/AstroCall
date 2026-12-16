@@ -17,7 +17,7 @@ interface CallControlDockProps {
 const ROUTE_SHORT: Record<AudioRoute, string> = {
   SPEAKER: 'Speaker',
   EARPIECE: 'Earpiece',
-  BLUETOOTH: 'BT',
+  BLUETOOTH: 'Bluetooth',
   WIRED: 'Headset',
 };
 
@@ -36,27 +36,35 @@ export const CallControlDock: React.FC<CallControlDockProps> = ({
       <ControlBtn
         icon={isMicEnabled ? '🎤' : '🔇'}
         label={isMicEnabled ? 'Mute' : 'Unmute'}
+        accessibilityLabel={isMicEnabled ? 'Mute microphone' : 'Unmute microphone'}
         active={!isMicEnabled}
         onPress={onToggleMic}
       />
       <ControlBtn
         icon={isCameraEnabled ? '📹' : '🚫'}
-        label={isCameraEnabled ? 'Cam On' : 'Cam Off'}
+        label={isCameraEnabled ? 'Stop Cam' : 'Start Cam'}
+        accessibilityLabel={isCameraEnabled ? 'Turn camera off' : 'Turn camera on'}
         active={!isCameraEnabled}
         onPress={onToggleCamera}
       />
       <ControlBtn
         icon="🔄"
         label="Flip"
+        accessibilityLabel="Switch front or rear camera"
         disabled={!isCameraEnabled}
         onPress={onSwitchCamera}
       />
       <ControlBtn
         icon={audioRoute === 'SPEAKER' ? '🔊' : audioRoute === 'BLUETOOTH' ? '🎧' : '📱'}
         label={ROUTE_SHORT[audioRoute] || 'Audio'}
+        accessibilityLabel={`Switch audio route, currently ${ROUTE_SHORT[audioRoute] || audioRoute}`}
         onPress={onCycleAudioRoute}
       />
-      <Pressable onPress={onEndCall} style={styles.endBtn}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="End video call"
+        onPress={onEndCall}
+        style={styles.endBtn}>
         <Text style={styles.endIcon}>📞</Text>
         <Text style={styles.endLabel}>End</Text>
       </Pressable>
@@ -67,6 +75,7 @@ export const CallControlDock: React.FC<CallControlDockProps> = ({
 interface ControlBtnProps {
   icon: string;
   label: string;
+  accessibilityLabel: string;
   active?: boolean;
   disabled?: boolean;
   onPress: () => void;
@@ -75,11 +84,15 @@ interface ControlBtnProps {
 const ControlBtn: React.FC<ControlBtnProps> = ({
   icon,
   label,
+  accessibilityLabel,
   active = false,
   disabled = false,
   onPress,
 }) => (
   <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={accessibilityLabel}
+    accessibilityState={{ disabled, selected: active }}
     disabled={disabled}
     onPress={onPress}
     style={[

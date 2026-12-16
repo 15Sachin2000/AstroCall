@@ -41,6 +41,8 @@ export const DraggablePip: React.FC<DraggablePipProps> = ({
 
   const pos = useRef(new Animated.ValueXY({ x: maxX, y: minY })).current;
   const currentPos = useRef({ x: maxX, y: minY });
+  const onSwapPressRef = useRef(onSwapPress);
+  onSwapPressRef.current = onSwapPress;
 
   const panResponder = useMemo(
     () =>
@@ -58,7 +60,7 @@ export const DraggablePip: React.FC<DraggablePipProps> = ({
           pos.flattenOffset();
           const movedDist = Math.hypot(gesture.dx, gesture.dy);
           if (movedDist < 8) {
-            onSwapPress();
+            onSwapPressRef.current();
             return;
           }
           const rawX = currentPos.current.x + gesture.dx;
@@ -73,11 +75,14 @@ export const DraggablePip: React.FC<DraggablePipProps> = ({
           }).start();
         },
       }),
-    [maxX, maxY, minX, minY, onSwapPress, pos],
+    [maxX, maxY, minX, minY, pos],
   );
 
   return (
     <Animated.View
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`Picture in picture ${label} video. Tap to swap views or drag to reposition.`}
       {...panResponder.panHandlers}
       style={[
         styles.pipContainer,

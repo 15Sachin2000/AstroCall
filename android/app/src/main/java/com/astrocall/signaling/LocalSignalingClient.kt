@@ -39,6 +39,9 @@ class LocalSignalingClient(
     private val lastPongMs = AtomicLong(0L)
     private val intentionalClose = AtomicBoolean(false)
     private val joinedRoom = AtomicBoolean(false)
+    private val socketOpen = AtomicBoolean(false)
+
+    fun isConnected(): Boolean = socketOpen.get() && joinedRoom.get() && webSocket != null
 
     fun connect(
         ip: String,
@@ -57,6 +60,7 @@ class LocalSignalingClient(
 
         webSocket = okHttp.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
+                socketOpen.set(true)
                 lastPongMs.set(System.currentTimeMillis())
                 val join = SignalMessage.JoinRoom(
                     roomId = roomId,
@@ -89,21 +93,26 @@ class LocalSignalingClient(
             }
 
             override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                socketOpen.set(false)
                 ws.close(code, reason)
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 if (webSocket !== ws) return
+                socketOpen.set(false)
+                joinedRoom.set(false)
                 stopHeartbeat()
-                val unexpected = !intentionalClose.get() && code != 1000
+                val unexpected = !intentionalClose.get()
                 listener.onDisconnected(reason.ifBlank { "Connection closed" }, unexpected)
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 if (webSocket !== ws) return
+                socketOpen.set(false)
+                joinedRoom.set(false)
                 stopHeartbeat()
                 if (!intentionalClose.get()) {
-                    Log.w(TAG, "WebSocket client failure: ${t.message}")
+                    Log.w(TAG, "WebSocket client failure: ${eMessageOrDefault(t)}")
                     listener.onDisconnected(t.message ?: "Unable to reach Host", unexpected = true)
                 }
             }
@@ -125,12 +134,15 @@ class LocalSignalingClient(
         stopHeartbeat()
         val ws = webSocket
         webSocket = null
+        socketOpen.set(false)
         joinedRoom.set(false)
         try {
             ws?.close(1000, "Client disconnected")
         } catch (_: Exception) {
         }
     }
+
+    private fun eMessageOrDefault(t: Throwable): String = t.message ?: t.javaClass.simpleName
 
     private fun startHeartbeatWatchdog(ws: WebSocket) {
         stopHeartbeat()

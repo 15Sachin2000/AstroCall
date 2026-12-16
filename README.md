@@ -28,7 +28,7 @@ Both devices discover, signal, and stream audio/video directly over the **same l
 
 - [Architecture, Signaling, State Machine & Lifecycle Management](./docs/ARCHITECTURE.md)
 - [Known Limitations & Connectivity Notes](./docs/LIMITATIONS.md)
-- [Pre-built Release APK (arm64-v8a / armeabi-v7a)](./apk/AstroCall-release.apk)
+- [Pre-built Release APK (arm64-v8a · GitHub Releases)](https://github.com/15Sachin2000/AstroCall/releases/latest)
 
 ---
 
@@ -52,7 +52,7 @@ Both devices discover, signal, and stream audio/video directly over the **same l
 
 - **Node.js** `>= 22.11.0`
 - **JDK 17** (`JAVA_HOME` configured)
-- **Android SDK** (Platform 37, Build Tools 37.0.0, NDK `28.2.13676358`, `ANDROID_HOME` configured)
+- **Android SDK** (`compileSdk` 37, `targetSdk` 36, Build Tools 37.0.0, NDK `28.2.13676358`, `ANDROID_HOME` configured)
 - **Two physical Android devices** (API 24+ / Android 7.0+) on the same Wi-Fi network or Mobile Hotspot
 
 ### 1. Install JavaScript Dependencies
@@ -65,14 +65,14 @@ npm install
 npx react-native run-android
 ```
 
-### 3. Build Release APK (or Install Pre-built APK)
+### 3. Build Release APK (or Install from GitHub Releases)
 ```bash
-# Install pre-built universal ARM APK directly on a connected phone:
-adb install -r apk/AstroCall-release.apk
+# Download AstroCall release APK from GitHub Releases and install via ADB:
+adb install -r AstroCall-release.apk
 
-# Or build from source:
+# Or build a compact arm64-v8a APK from source (or add armeabi-v7a for 32-bit devices):
 cd android
-./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
 Output APK: `android/app/build/outputs/apk/release/app-release.apk`
 

@@ -85,6 +85,8 @@ class CallCoordinator private constructor(private val appContext: Context) {
     private var ringTimeoutJob: Job? = null
     private var reconnectJob: Job? = null
     private var reconnectDeadlineJob: Job? = null
+    private var idleReconnectDeadlineJob: Job? = null
+    private var lastEmittedNetworkStatus: NetworkStatus? = null
     private var awaitingIceRestartOffer = false
     private var isAppInForeground = true
 
@@ -233,6 +235,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
         }
 
         nsdManager.registerHostService(safeName, status.localIp, boundPort, roomId)
+        CallForegroundService.startHostIdle(appContext, roomId, "${status.localIp}:$boundPort")
         return serverState
     }
 
@@ -251,6 +254,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
             updateConnectionState(ConnectionState())
             updateCallState(CallStateSnapshot())
         }
+        CallForegroundService.stop(appContext)
     }
 
     // ---- CLIENT DISCOVERY & CONNECTION ----
@@ -328,6 +332,11 @@ class CallCoordinator private constructor(private val appContext: Context) {
     }
 
     fun stopLocalPreview() {
+        synchronized(stateLock) {
+            if (callSnapshot.state != CallState.IDLE && callSnapshot.state != CallState.ENDED) {
+                return
+            }
+        }
         webRtcEngine.stopLocalPreviewIfNotInCall()
     }
 
@@ -395,16 +404,19 @@ class CallCoordinator private constructor(private val appContext: Context) {
         }
 
         audioManager.startCallAudio()
-        if (isAppInForeground) {
-            CallForegroundService.start(appContext, "AstroCall Video Call", "In call with $peerName")
-        }
+        CallForegroundService.start(appContext, "AstroCall Video Call", "In call with $peerName")
 
         val prepared = webRtcEngine.prepareCallSession(
             micEnabled = callSnapshot.isMicEnabled,
             cameraEnabled = callSnapshot.isCameraEnabled,
         )
         if (!prepared) {
-            rejectCall("MEDIA_INIT_FAILED")
+            sendActiveSignal(SignalMessage.CallEnd(currentCallId, "MEDIA_INIT_FAILED"))
+            cleanupCallInternal(
+                sendSignalReason = null,
+                endReason = "Failed initializing camera/audio",
+                keepConnection = true,
+            )
             throw IllegalStateException("Failed initializing camera/audio for call.")
         }
 
@@ -423,6 +435,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
         synchronized(stateLock) {
             updateCallState(CallStateSnapshot(state = CallState.IDLE))
         }
+        restoreHostIdleNotificationIfNeeded()
     }
 
     fun cancelCall() {
@@ -518,7 +531,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
         }
 
         override fun onClientJoined(clientName: String, clientIp: String, reconnected: Boolean) {
-            cancelReconnectJobs()
+            cancelWsReconnectJob()
             synchronized(stateLock) {
                 updateConnectionState(
                     ConnectionState(
@@ -564,8 +577,10 @@ class CallCoordinator private constructor(private val appContext: Context) {
 
     private inner class ClientListener : LocalSignalingClient.Listener {
         override fun onConnectedToRoom(hostName: String, roomId: String) {
-            val wasReconnecting = callSnapshot.state == CallState.RECONNECTING
-            cancelReconnectJobs()
+            val wasCallReconnecting = callSnapshot.state == CallState.RECONNECTING
+            cancelWsReconnectJob()
+            idleReconnectDeadlineJob?.cancel()
+            idleReconnectDeadlineJob = null
             synchronized(stateLock) {
                 updateConnectionState(
                     ConnectionState(
@@ -577,7 +592,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
                     )
                 )
             }
-            if (wasReconnecting && callSnapshot.callId.isNotEmpty()) {
+            if (wasCallReconnecting && callSnapshot.callId.isNotEmpty()) {
                 Log.i(TAG, "Client signaling restored mid-call; triggering ICE restart")
                 awaitingIceRestartOffer = true
                 webRtcEngine.createOffer(isIceRestart = true)
@@ -602,14 +617,20 @@ class CallCoordinator private constructor(private val appContext: Context) {
 
         override fun onDisconnected(reason: String, unexpected: Boolean) {
             if (!unexpected) return
+            val hostStopped = reason.contains("Host stopped", ignoreCase = true)
             val activeCall = callSnapshot.state in listOf(
                 CallState.IN_CALL,
                 CallState.CONNECTING_MEDIA,
                 CallState.RECONNECTING,
             )
             if (activeCall) {
-                enterReconnectingState("Connection lost — reconnecting...")
-                scheduleClientAutoReconnect()
+                if (hostStopped) {
+                    cleanupCallInternal(sendSignalReason = null, endReason = "Host stopped server", keepConnection = false)
+                    emitError("E_HOST_STOPPED", "Host stopped the local server.", recoverable = true)
+                } else {
+                    enterReconnectingState("Connection lost — reconnecting...")
+                    scheduleClientAutoReconnect()
+                }
             } else if (callSnapshot.state == CallState.OUTGOING_RINGING) {
                 cleanupCallInternal(sendSignalReason = null, endReason = "Host disconnected", keepConnection = false)
                 synchronized(stateLock) {
@@ -617,6 +638,24 @@ class CallCoordinator private constructor(private val appContext: Context) {
                         connectionState.copy(status = ConnectionStatus.FAILED, reason = reason)
                     )
                 }
+            } else if (hostStopped) {
+                cancelReconnectJobs()
+                webRtcEngine.stopLocalPreviewIfNotInCall()
+                synchronized(stateLock) {
+                    updateConnectionState(
+                        ConnectionState(
+                            role = Role.CLIENT,
+                            status = ConnectionStatus.DISCONNECTED,
+                            reason = "Host stopped the local server.",
+                        )
+                    )
+                }
+                emitError("E_HOST_STOPPED", "Host stopped the local server.", recoverable = true)
+            } else if (connectionState.status == ConnectionStatus.ROOM_JOINED ||
+                connectionState.status == ConnectionStatus.RECONNECTING
+            ) {
+                enterIdleReconnectingState(reason)
+                scheduleClientAutoReconnect()
             } else {
                 synchronized(stateLock) {
                     updateConnectionState(
@@ -671,6 +710,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
                 PeerConnection.IceConnectionState.CONNECTED,
                 PeerConnection.IceConnectionState.COMPLETED -> {
                     cancelReconnectJobs()
+                    val sigConnected = isSignalingSocketHealthy()
                     synchronized(stateLock) {
                         if (callSnapshot.state == CallState.CONNECTING_MEDIA ||
                             callSnapshot.state == CallState.RECONNECTING
@@ -683,23 +723,40 @@ class CallCoordinator private constructor(private val appContext: Context) {
                                 )
                             )
                         }
+                        if (sigConnected && connectionState.status == ConnectionStatus.RECONNECTING) {
+                            updateConnectionState(
+                                connectionState.copy(
+                                    status = ConnectionStatus.ROOM_JOINED,
+                                    reason = null,
+                                )
+                            )
+                        }
                     }
                 }
                 PeerConnection.IceConnectionState.DISCONNECTED -> {
                     if (callSnapshot.state == CallState.IN_CALL) {
+                        val wsOpen = signalingClient.isConnected()
                         enterReconnectingState("Network unstable — restoring video...")
-                        if (role == Role.CLIENT && connectionState.status != ConnectionStatus.ROOM_JOINED) {
-                            scheduleClientAutoReconnect()
-                        } else if (role == Role.CLIENT) {
-                            webRtcEngine.createOffer(isIceRestart = true)
+                        if (role == Role.CLIENT) {
+                            if (wsOpen) {
+                                webRtcEngine.createOffer(isIceRestart = true)
+                            } else {
+                                scheduleClientAutoReconnect()
+                            }
                         }
                     }
                 }
                 PeerConnection.IceConnectionState.FAILED -> {
-                    if (callSnapshot.state == CallState.IN_CALL || callSnapshot.state == CallState.CONNECTING_MEDIA) {
+                    if (callSnapshot.state in listOf(
+                            CallState.IN_CALL,
+                            CallState.CONNECTING_MEDIA,
+                            CallState.RECONNECTING,
+                        )
+                    ) {
+                        val wsOpen = signalingClient.isConnected()
                         enterReconnectingState("Media path dropped — attempting ICE restart...")
                         if (role == Role.CLIENT) {
-                            if (connectionState.status == ConnectionStatus.ROOM_JOINED) {
+                            if (wsOpen) {
                                 webRtcEngine.createOffer(isIceRestart = true)
                             } else {
                                 scheduleClientAutoReconnect()
@@ -763,6 +820,9 @@ class CallCoordinator private constructor(private val appContext: Context) {
                 emitRemoteMediaState()
                 audioManager.startIncomingRing()
                 startRingTimeout(msg.callId)
+                if (!isAppInForeground) {
+                    CallForegroundService.showIncomingCall(appContext, msg.callerName, serverState.roomId)
+                }
                 val incoming = IncomingCallInfo(
                     callId = msg.callId,
                     callerName = msg.callerName,
@@ -825,6 +885,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
                     audioManager.stopIncomingRing()
                     updateCallState(CallStateSnapshot(state = CallState.IDLE))
                 }
+                restoreHostIdleNotificationIfNeeded()
             }
 
             is SignalMessage.SdpOffer -> {
@@ -869,12 +930,30 @@ class CallCoordinator private constructor(private val appContext: Context) {
 
     private fun handleNetworkChanged(status: NetworkStatus) {
         networkStatus = status
-        sinks.forEach { it.onNetworkStatusChanged(status) }
+        if (status != lastEmittedNetworkStatus) {
+            lastEmittedNetworkStatus = status
+            sinks.forEach { it.onNetworkStatusChanged(status) }
+        }
+
+        if (role == Role.HOST &&
+            serverState.status == ServerStatus.LISTENING &&
+            status.isLocalReady &&
+            status.localIp != serverState.ip
+        ) {
+            val updated = serverState.copy(ip = status.localIp)
+            synchronized(stateLock) {
+                updateServerState(updated)
+            }
+            nsdManager.registerHostService(updated.hostName, status.localIp, updated.port, updated.roomId)
+            if (callSnapshot.state == CallState.IDLE || callSnapshot.state == CallState.ENDED) {
+                CallForegroundService.startHostIdle(appContext, updated.roomId, "${status.localIp}:${updated.port}")
+            }
+        }
 
         if (role == Role.CLIENT &&
-            callSnapshot.state == CallState.RECONNECTING &&
+            (callSnapshot.state == CallState.RECONNECTING || connectionState.status == ConnectionStatus.RECONNECTING) &&
             status.isLocalReady &&
-            connectionState.status != ConnectionStatus.ROOM_JOINED
+            !signalingClient.isConnected()
         ) {
             scheduleClientAutoReconnect(immediate = true)
         }
@@ -909,6 +988,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
                     )
                 )
             }
+            restoreHostIdleNotificationIfNeeded()
         }
     }
 
@@ -940,15 +1020,47 @@ class CallCoordinator private constructor(private val appContext: Context) {
         }
     }
 
+    private fun enterIdleReconnectingState(reason: String) {
+        synchronized(stateLock) {
+            if (connectionState.status == ConnectionStatus.RECONNECTING) return
+            updateConnectionState(
+                connectionState.copy(status = ConnectionStatus.RECONNECTING, reason = reason)
+            )
+        }
+        idleReconnectDeadlineJob?.cancel()
+        idleReconnectDeadlineJob = scope.launch {
+            delay(RECONNECT_GRACE_MS)
+            if (connectionState.status == ConnectionStatus.RECONNECTING && !signalingClient.isConnected()) {
+                cancelWsReconnectJob()
+                webRtcEngine.stopLocalPreviewIfNotInCall()
+                synchronized(stateLock) {
+                    updateConnectionState(
+                        connectionState.copy(
+                            status = ConnectionStatus.FAILED,
+                            reason = "Lost connection to Host — reconnect timed out",
+                        )
+                    )
+                }
+                emitError("E_WS_DISCONNECTED", "Lost connection to Host.", recoverable = true)
+            }
+        }
+    }
+
     private fun scheduleClientAutoReconnect(immediate: Boolean = false) {
         if (role != Role.CLIENT || targetHostIp.isBlank()) return
         if (reconnectJob?.isActive == true && !immediate) return
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             var backoffMs = if (immediate) 250L else 600L
-            while (isActive && callSnapshot.state == CallState.RECONNECTING) {
+            while (isActive &&
+                (callSnapshot.state == CallState.RECONNECTING ||
+                    connectionState.status == ConnectionStatus.RECONNECTING) &&
+                !signalingClient.isConnected()
+            ) {
                 delay(backoffMs)
-                if (callSnapshot.state != CallState.RECONNECTING) break
+                val stillNeedsReconnect = callSnapshot.state == CallState.RECONNECTING ||
+                    connectionState.status == ConnectionStatus.RECONNECTING
+                if (!stillNeedsReconnect || signalingClient.isConnected()) break
                 if (getNetworkStatus().isLocalReady) {
                     signalingClient.connect(
                         targetHostIp,
@@ -963,11 +1075,38 @@ class CallCoordinator private constructor(private val appContext: Context) {
         }
     }
 
-    private fun cancelReconnectJobs() {
+    private fun cancelWsReconnectJob() {
         reconnectJob?.cancel()
         reconnectJob = null
+    }
+
+    private fun cancelReconnectJobs() {
+        cancelWsReconnectJob()
         reconnectDeadlineJob?.cancel()
         reconnectDeadlineJob = null
+        idleReconnectDeadlineJob?.cancel()
+        idleReconnectDeadlineJob = null
+    }
+
+    private fun isSignalingSocketHealthy(): Boolean {
+        return when (role) {
+            Role.HOST -> signalingServer?.hasConnectedClient() == true
+            Role.CLIENT -> signalingClient.isConnected()
+            Role.NONE -> false
+        }
+    }
+
+    private fun restoreHostIdleNotificationIfNeeded() {
+        if (role == Role.HOST &&
+            serverState.status == ServerStatus.LISTENING &&
+            (callSnapshot.state == CallState.IDLE || callSnapshot.state == CallState.ENDED)
+        ) {
+            CallForegroundService.startHostIdle(
+                appContext,
+                serverState.roomId,
+                "${serverState.ip}:${serverState.port}",
+            )
+        }
     }
 
     private fun cleanupCallInternal(
@@ -988,7 +1127,15 @@ class CallCoordinator private constructor(private val appContext: Context) {
 
             audioManager.stopCallAudio()
             webRtcEngine.disposeCallSession()
-            CallForegroundService.stop(appContext)
+            if (role == Role.HOST && serverState.status == ServerStatus.LISTENING) {
+                CallForegroundService.startHostIdle(
+                    appContext,
+                    serverState.roomId,
+                    "${serverState.ip}:${serverState.port}",
+                )
+            } else {
+                CallForegroundService.stop(appContext)
+            }
 
             synchronized(stateLock) {
                 val peer = connectionState.peerName

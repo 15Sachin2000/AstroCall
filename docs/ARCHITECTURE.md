@@ -89,40 +89,38 @@ sequenceDiagram
 
 ---
 
-## 3. Deterministic Call State Machine (`CallCoordinator`)
+## 3. Native State Machines (`CallCoordinator`)
+
+`CallCoordinator` maintains three orthogonal state enums that drive both native side effects and the React Native store (`deriveScreenFromState`):
+- **`ServerStatus`** (Host): `STOPPED` | `LISTENING`
+- **`ConnectionStatus`**: `DISCONNECTED` | `CONNECTING` | `ROOM_JOINED` | `RECONNECTING` | `FAILED`
+- **`CallState`**: `IDLE` | `OUTGOING_RINGING` | `INCOMING_RINGING` | `CONNECTING_MEDIA` | `IN_CALL` | `RECONNECTING` | `ENDED`
 
 ```mermaid
 stateDiagram-v2
     [*] --> IDLE
-    IDLE --> HOST_LISTENING: startLocalServer
-    IDLE --> CLIENT_SCANNING: startDiscovery
-    IDLE --> CONNECTING_WS: connectToHost
-    CLIENT_SCANNING --> CONNECTING_WS: connectToHost
-
-    HOST_LISTENING --> ROOM_JOINED: Client JOIN_ROOM Valid
-    CONNECTING_WS --> ROOM_JOINED: JOIN_ACCEPTED
-    CONNECTING_WS --> IDLE: JOIN_REJECTED or Failed
-
-    ROOM_JOINED --> OUTGOING_RINGING: Client startVideoCall
-    ROOM_JOINED --> INCOMING_RINGING: Host receives CALL_REQUEST
+    IDLE --> OUTGOING_RINGING: Client startVideoCall (ROOM_JOINED)
+    IDLE --> INCOMING_RINGING: Host receives CALL_REQUEST
 
     OUTGOING_RINGING --> CONNECTING_MEDIA: Host CALL_ACCEPT
-    OUTGOING_RINGING --> ROOM_JOINED: CALL_REJECT or CALL_CANCEL or Timeout
+    OUTGOING_RINGING --> IDLE: CALL_REJECT or CALL_CANCEL or 35s Timeout
 
     INCOMING_RINGING --> CONNECTING_MEDIA: Host acceptCall
-    INCOMING_RINGING --> ROOM_JOINED: Host rejectCall or CALL_CANCEL
+    INCOMING_RINGING --> IDLE: Host rejectCall or CALL_CANCEL
 
-    CONNECTING_MEDIA --> IN_CALL: ICE Connected
-    CONNECTING_MEDIA --> RECONNECTING: ICE or WS Drop
+    CONNECTING_MEDIA --> IN_CALL: ICE CONNECTED
+    CONNECTING_MEDIA --> IDLE: Camera/Setup Failed -> cleanupCallInternal
+    CONNECTING_MEDIA --> RECONNECTING: WS Drop or ICE DISCONNECTED
 
     IN_CALL --> RECONNECTING: WS Drop or ICE DISCONNECTED
-    RECONNECTING --> IN_CALL: WS Rejoined and ICE Restart OK
-    RECONNECTING --> ENDED: Grace Timeout (25s) Expired
+    RECONNECTING --> IN_CALL: Socket Open & ICE Restart CONNECTED (timer cancelled)
+    RECONNECTING --> ENDED: 25s Grace Timeout Expired or CALL_END
 
     IN_CALL --> ENDED: endCall or CALL_END
-    ENDED --> ROOM_JOINED: Dismiss Summary (WS alive)
-    ENDED --> IDLE: stopLocalServer or disconnectFromHost
+    ENDED --> IDLE: Dismiss Summary or New Call
 ```
+
+> Signaling room membership runs independently via `ServerStatus` (`STOPPED` <-> `LISTENING`) and `ConnectionStatus` (`DISCONNECTED` -> `CONNECTING` -> `ROOM_JOINED` <-> `RECONNECTING` -> `FAILED`/`DISCONNECTED`), supporting automatic idle-room reconnects outside calls as well as clean Host-stop disconnect detection.
 
 ---
 
@@ -137,16 +135,18 @@ stateDiagram-v2
 3. **Heartbeat Watchdog & Zombie-Socket Replacement**:
    - Client sends JSON `PING` frames every 3 seconds; if no `PONG` arrives within 10 seconds, the stale socket is cancelled immediately instead of hanging on Android TCP timeouts.
    - Client identifies itself with a persistent session `clientId` UUID so if Wi-Fi drops briefly and reconnects while the Host still holds an unclosed socket, the Host cleanly replaces the stale socket rather than rejecting the peer as `ROOM_BUSY`.
-4. **Mid-Call Network Drop & ICE Restart**:
-   - Dropping Wi-Fi mid-call transitions `CallCoordinator` into `RECONNECTING` with a **25-second grace window** instead of immediately tearing down `PeerConnection`.
-   - `NetworkMonitor` (`ConnectivityManager.NetworkCallback`) triggers exponential-backoff WebSocket reconnects (`250ms` -> `4s`), followed by a WebRTC **ICE Restart** offer (`IceRestart = true`) to re-establish media seamlessly.
+4. **Idle-Room & Mid-Call Network Drop + ICE Restart**:
+   - Dropping Wi-Fi while idle on the Pre-Call screen transitions `ConnectionStatus` to `RECONNECTING` and triggers Client exponential-backoff reconnects (`250ms` -> `4s`), restoring `ROOM_JOINED` if the room returns within the 25-second window or failing back cleanly to Client Connect.
+   - Dropping Wi-Fi mid-call transitions `CallState` into `RECONNECTING` with a **25-second grace window** instead of immediately tearing down `PeerConnection`.
+   - `NetworkMonitor` (`ConnectivityManager.NetworkCallback`) triggers WebSocket reconnects (`250ms` -> `4s`) only if the signaling socket is not already open, followed by a WebRTC **ICE Restart** offer (`IceRestart = true`). The 25-second deadline timer stays active after signaling rejoins and is cancelled only when WebRTC ICE reaches `CONNECTED`/`COMPLETED`, at which point both `CallState.IN_CALL` and `ConnectionStatus.ROOM_JOINED` are restored.
+   - If the Host explicitly stops the server (`stopLocalServer`), closing the Client socket (even with close code `1000`) is treated as an unrequested Host-side disconnect on Client so the Client never remains stuck showing Connected.
 
 ---
 
 ## 5. Lifecycle, Audio & Resource Management
 
 1. **Foreground Service (`CallForegroundService`)**:
-   - Started when a call connects using Android 14+ runtime-permission-checked service types (`camera | microphone | connectedDevice`), acquiring `PARTIAL_WAKE_LOCK` and `WIFI_MODE_FULL_LOW_LATENCY`, with a persistent notification and an `End Call` action.
+   - Runs in three modes: `MODE_HOST_IDLE` (`foregroundServiceType="connectedDevice"`) while hosting so a backgrounded Host remains reachable and receives high-priority full-screen incoming call notifications (`MODE_INCOMING` with Answer/Decline actions), and `MODE_CALL` (`camera | microphone | connectedDevice`) during active calls with `PARTIAL_WAKE_LOCK` and `WIFI_MODE_FULL_LOW_LATENCY`.
    - `onTaskRemoved()` emits `CALL_END` and performs full resource teardown if the user swipes the app from Recents.
 2. **Audio Focus & Routing (`CallAudioManager`)**:
    - Configures `AudioManager.MODE_IN_COMMUNICATION` and WebRTC `JavaAudioDeviceModule` with hardware AEC/NS when supported.

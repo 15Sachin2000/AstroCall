@@ -60,6 +60,7 @@ class WebRtcEngine(
     private var isFrontCamera = true
     private var isCapturing = false
     private var isMicEnabled = true
+    private var isSystemInterrupted = false
     private var isCameraEnabled = true
 
     fun startLocalPreviewOnly(): Boolean = synchronized(lock) {
@@ -85,7 +86,7 @@ class WebRtcEngine(
         isCameraEnabled = cameraEnabled
         return try {
             ensureFactoryAndSources()
-            localAudioTrack?.setEnabled(isMicEnabled)
+            localAudioTrack?.setEnabled(isMicEnabled && !isSystemInterrupted)
             localVideoTrack?.setEnabled(isCameraEnabled)
             if (isCameraEnabled) {
                 startCameraCaptureInternal()
@@ -205,11 +206,12 @@ class WebRtcEngine(
 
     fun toggleMicrophone(): Boolean = synchronized(lock) {
         isMicEnabled = !isMicEnabled
-        localAudioTrack?.setEnabled(isMicEnabled)
+        localAudioTrack?.setEnabled(isMicEnabled && !isSystemInterrupted)
         isMicEnabled
     }
 
     fun setMicrophoneMutedBySystem(muted: Boolean) = synchronized(lock) {
+        isSystemInterrupted = muted
         localAudioTrack?.setEnabled(!muted && isMicEnabled)
     }
 
@@ -258,6 +260,7 @@ class WebRtcEngine(
         }
         disposeMediaAndFactoryInternal()
         isMicEnabled = true
+        isSystemInterrupted = false
         isCameraEnabled = true
         isFrontCamera = true
     }
@@ -361,7 +364,7 @@ class WebRtcEngine(
             }
             audioSource = currentFactory.createAudioSource(audioConstraints)
             localAudioTrack = currentFactory.createAudioTrack("astro_audio_0", audioSource)
-            localAudioTrack?.setEnabled(isMicEnabled)
+            localAudioTrack?.setEnabled(isMicEnabled && !isSystemInterrupted)
         }
     }
 

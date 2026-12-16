@@ -63,6 +63,8 @@ export const IncomingCallModal: React.FC = () => {
           <View style={styles.actionItem}>
             <Pressable
               onPress={rejectIncomingCall}
+              accessibilityRole="button"
+              accessibilityLabel="Decline incoming call"
               style={[styles.circleBtn, styles.declineBtn]}>
               <Text style={styles.btnIcon}>✕</Text>
             </Pressable>
@@ -72,6 +74,8 @@ export const IncomingCallModal: React.FC = () => {
           <View style={styles.actionItem}>
             <Pressable
               onPress={handleAccept}
+              accessibilityRole="button"
+              accessibilityLabel="Accept incoming call"
               style={[styles.circleBtn, styles.acceptBtn]}>
               <Text style={styles.btnIcon}>✓</Text>
             </Pressable>

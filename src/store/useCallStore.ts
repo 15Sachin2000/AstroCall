@@ -32,6 +32,7 @@ interface CallStoreState {
   discoveredHosts: DiscoveredHost[];
   isDiscovering: boolean;
   recentHosts: RecentHost[];
+  pendingTargetHost: RecentHost | null;
   connection: ConnectionState;
   incomingCall: IncomingCallInfo | null;
   call: CallSnapshot;
@@ -129,481 +130,564 @@ const initialAudio: AudioRouteState = {
   interruptedBySystem: false,
 };
 
-export const useCallStore = create<CallStoreState>((set, get) => ({
-  screen: 'HOME',
-  deviceName: 'Android Device',
-  selectedRole: 'NONE',
-  server: initialServer,
-  discoveredHosts: [],
-  isDiscovering: false,
-  recentHosts: [],
-  connection: initialConnection,
-  incomingCall: null,
-  call: initialCall,
-  remoteMedia: { micEnabled: true, cameraEnabled: true },
-  audio: initialAudio,
-  network: initialNetwork,
-  permissions: initialPermissions,
-  lastError: null,
-  callStartedAtMs: null,
-  lastCallDurationSec: 0,
-  permissionSheetVisible: false,
-  permissionSheetReason: '',
-  isBusy: false,
+export function deriveScreenFromState(
+  role: Role,
+  connectionStatus: ConnectionState['status'],
+  callState: CallSnapshot['state'],
+  currentScreen: ActiveScreen,
+): ActiveScreen {
+  if (
+    callState === 'OUTGOING_RINGING' ||
+    callState === 'CONNECTING_MEDIA' ||
+    callState === 'IN_CALL' ||
+    callState === 'RECONNECTING'
+  ) {
+    return 'VIDEO_CALL';
+  }
+  if (callState === 'ENDED') {
+    return 'CALL_SUMMARY';
+  }
+  if (role === 'HOST') {
+    return 'HOST_LOBBY';
+  }
+  if (role === 'CLIENT') {
+    if (connectionStatus === 'ROOM_JOINED' || connectionStatus === 'RECONNECTING') {
+      return 'PRE_CALL';
+    }
+    return 'CLIENT_CONNECT';
+  }
+  return currentScreen === 'HOME' ? 'HOME' : 'HOME';
+}
 
-  setDeviceName: name => set({ deviceName: name }),
-  setScreen: screen => set({ screen }),
-  clearError: () => set({ lastError: null }),
-  showPermissionSheet: reason =>
-    set({ permissionSheetVisible: true, permissionSheetReason: reason }),
-  hidePermissionSheet: () =>
-    set({ permissionSheetVisible: false, permissionSheetReason: '' }),
-
-  hydrateFromNative: async () => {
+export const useCallStore = create<CallStoreState>((set, get) => {
+  const runSafeAction = async (
+    code: string,
+    fallbackMsg: string,
+    fn: () => Promise<void>,
+  ) => {
     try {
-      const [snapshot, net, perms] = await Promise.all([
-        AstroCallNative.getSystemSnapshot(),
-        AstroCallNative.getNetworkStatus(),
-        AstroCallNative.checkPermissions(),
-      ]);
-
-      const currentName = get().deviceName;
-      const resolvedScreen: ActiveScreen = (() => {
-        if (
-          snapshot.callState === 'OUTGOING_RINGING' ||
-          snapshot.callState === 'CONNECTING_MEDIA' ||
-          snapshot.callState === 'IN_CALL' ||
-          snapshot.callState === 'RECONNECTING'
-        ) {
-          return 'VIDEO_CALL';
-        }
-        if (snapshot.role === 'HOST') return 'HOST_LOBBY';
-        if (snapshot.role === 'CLIENT' && snapshot.connectionStatus === 'ROOM_JOINED') {
-          return 'PRE_CALL';
-        }
-        if (snapshot.role === 'CLIENT') return 'CLIENT_CONNECT';
-        return 'HOME';
-      })();
-
-      set({
-        deviceName:
-          currentName === 'Android Device' && snapshot.deviceModel
-            ? snapshot.deviceModel
-            : currentName,
-        selectedRole: snapshot.role as Role,
-        screen: resolvedScreen,
-        server: {
-          status: snapshot.serverStatus as ServerState['status'],
-          ip: snapshot.serverIp,
-          port: snapshot.serverPort,
-          roomId: snapshot.roomId,
-          hostName: snapshot.hostName,
-          nsdRegistered: snapshot.nsdRegistered,
-        },
-        connection: {
-          role: snapshot.role as Role,
-          status: snapshot.connectionStatus as ConnectionState['status'],
-          peerName: snapshot.peerName,
-          peerIp: snapshot.peerIp,
-          roomId: snapshot.roomId,
-        },
-        call: {
-          state: snapshot.callState as CallSnapshot['state'],
-          callId: snapshot.callId,
-          peerName: snapshot.peerName,
-          isMicEnabled: snapshot.isMicEnabled,
-          isCameraEnabled: snapshot.isCameraEnabled,
-          cameraFacing: (snapshot.cameraFacing as 'front' | 'back') || 'front',
-        },
-        remoteMedia: {
-          micEnabled: snapshot.remoteMicEnabled,
-          cameraEnabled: snapshot.remoteCameraEnabled,
-        },
-        audio: {
-          currentRoute: snapshot.currentAudioRoute as AudioRoute,
-          availableRoutes: snapshot.availableAudioRoutes as AudioRoute[],
-          interruptedBySystem: false,
-        },
-        network: net,
-        permissions: perms,
-      });
+      await fn();
     } catch (e) {
       set({
         lastError: {
-          code: 'E_HYDRATE',
-          message: e instanceof Error ? e.message : 'Failed initializing native state',
+          code,
+          message: e instanceof Error ? e.message : fallbackMsg,
           recoverable: true,
         },
       });
     }
-  },
+  };
 
-  refreshPermissions: async () => {
-    const perms = await AstroCallNative.checkPermissions();
-    set({ permissions: perms });
-    return perms;
-  },
+  return {
+    screen: 'HOME',
+    deviceName: 'Android Device',
+    selectedRole: 'NONE',
+    server: initialServer,
+    discoveredHosts: [],
+    isDiscovering: false,
+    recentHosts: [],
+    pendingTargetHost: null,
+    connection: initialConnection,
+    incomingCall: null,
+    call: initialCall,
+    remoteMedia: { micEnabled: true, cameraEnabled: true },
+    audio: initialAudio,
+    network: initialNetwork,
+    permissions: initialPermissions,
+    lastError: null,
+    callStartedAtMs: null,
+    lastCallDurationSec: 0,
+    permissionSheetVisible: false,
+    permissionSheetReason: '',
+    isBusy: false,
 
-  refreshNetwork: async () => {
-    const network = await AstroCallNative.getNetworkStatus();
-    set({ network });
-    return network;
-  },
+    setDeviceName: name => set({ deviceName: name }),
+    setScreen: screen => set({ screen }),
+    clearError: () => set({ lastError: null }),
+    showPermissionSheet: reason =>
+      set({ permissionSheetVisible: true, permissionSheetReason: reason }),
+    hidePermissionSheet: () =>
+      set({ permissionSheetVisible: false, permissionSheetReason: '' }),
 
-  attachNativeListeners: () => {
-    const subs = [
-      AstroCallNative.onServerStateChanged(server => {
-        set({ server });
-      }),
-      AstroCallNative.onHostDiscovered(host => {
-        set(state => {
-          const filtered = state.discoveredHosts.filter(
-            h => h.serviceName !== host.serviceName && h.ip !== host.ip,
-          );
-          return { discoveredHosts: [host, ...filtered] };
+    hydrateFromNative: async () => {
+      await runSafeAction('E_HYDRATE', 'Failed initializing native state', async () => {
+        const [snapshot, net, perms] = await Promise.all([
+          AstroCallNative.getSystemSnapshot(),
+          AstroCallNative.getNetworkStatus(),
+          AstroCallNative.checkPermissions(),
+        ]);
+
+        const currentName = get().deviceName;
+        const role = snapshot.role as Role;
+        const connectionStatus = snapshot.connectionStatus as ConnectionState['status'];
+        const callState = snapshot.callState as CallSnapshot['state'];
+        const resolvedScreen = deriveScreenFromState(
+          role,
+          connectionStatus,
+          callState,
+          get().screen,
+        );
+
+        set({
+          deviceName:
+            currentName === 'Android Device' && snapshot.deviceModel
+              ? snapshot.deviceModel
+              : currentName,
+          selectedRole: role,
+          screen: resolvedScreen,
+          server: {
+            status: snapshot.serverStatus as ServerState['status'],
+            ip: snapshot.serverIp,
+            port: snapshot.serverPort,
+            roomId: snapshot.roomId,
+            hostName: snapshot.hostName,
+            nsdRegistered: snapshot.nsdRegistered,
+          },
+          connection: {
+            role,
+            status: connectionStatus,
+            peerName: snapshot.peerName,
+            peerIp: snapshot.peerIp,
+            roomId: snapshot.roomId,
+          },
+          call: {
+            state: callState,
+            callId: snapshot.callId,
+            peerName: snapshot.peerName,
+            isMicEnabled: snapshot.isMicEnabled,
+            isCameraEnabled: snapshot.isCameraEnabled,
+            cameraFacing: (snapshot.cameraFacing as 'front' | 'back') || 'front',
+          },
+          remoteMedia: {
+            micEnabled: snapshot.remoteMicEnabled,
+            cameraEnabled: snapshot.remoteCameraEnabled,
+          },
+          audio: {
+            currentRoute: snapshot.currentAudioRoute as AudioRoute,
+            availableRoutes: snapshot.availableAudioRoutes as AudioRoute[],
+            interruptedBySystem: false,
+          },
+          network: net,
+          permissions: perms,
         });
-      }),
-      AstroCallNative.onHostLost(({ serviceName }) => {
-        set(state => ({
-          discoveredHosts: state.discoveredHosts.filter(
-            h => h.serviceName !== serviceName,
-          ),
-        }));
-      }),
-      AstroCallNative.onConnectionStateChanged(connection => {
-        set(state => {
-          let nextScreen = state.screen;
-          if (
-            connection.role === 'CLIENT' &&
-            connection.status === 'ROOM_JOINED' &&
-            state.screen === 'CLIENT_CONNECT'
-          ) {
-            nextScreen = 'PRE_CALL';
-          }
-          if (
-            connection.role === 'CLIENT' &&
-            connection.status === 'DISCONNECTED' &&
-            state.screen === 'PRE_CALL'
-          ) {
-            nextScreen = 'CLIENT_CONNECT';
-          }
-          return { connection, screen: nextScreen };
-        });
-      }),
-      AstroCallNative.onIncomingCall(incomingCall => {
-        set({ incomingCall, lastError: null });
-      }),
-      AstroCallNative.onCallStateChanged(call => {
-        set(state => {
-          let nextScreen = state.screen;
-          let incomingCall = state.incomingCall;
-          let callStartedAtMs = state.callStartedAtMs;
-          let lastCallDurationSec = state.lastCallDurationSec;
+      });
+    },
 
-          if (call.state === 'IN_CALL' && callStartedAtMs == null) {
-            callStartedAtMs = Date.now();
-          }
+    refreshPermissions: async () => {
+      const perms = await AstroCallNative.checkPermissions();
+      set({ permissions: perms });
+      return perms;
+    },
 
-          if (
-            call.state === 'OUTGOING_RINGING' ||
-            call.state === 'CONNECTING_MEDIA' ||
-            call.state === 'IN_CALL' ||
-            call.state === 'RECONNECTING'
-          ) {
-            nextScreen = 'VIDEO_CALL';
-            incomingCall = null;
-          } else if (call.state === 'ENDED') {
-            incomingCall = null;
-            if (callStartedAtMs != null) {
-              lastCallDurationSec = Math.max(
-                0,
-                Math.floor((Date.now() - callStartedAtMs) / 1000),
-              );
-            } else {
-              lastCallDurationSec = 0;
+    refreshNetwork: async () => {
+      const network = await AstroCallNative.getNetworkStatus();
+      set({ network });
+      return network;
+    },
+
+    attachNativeListeners: () => {
+      const subs = [
+        AstroCallNative.onServerStateChanged(server => {
+          set({ server });
+        }),
+        AstroCallNative.onHostDiscovered(host => {
+          set(state => {
+            const filtered = state.discoveredHosts.filter(
+              h => h.serviceName !== host.serviceName && h.ip !== host.ip,
+            );
+            return { discoveredHosts: [host, ...filtered] };
+          });
+        }),
+        AstroCallNative.onHostLost(({ serviceName }) => {
+          set(state => ({
+            discoveredHosts: state.discoveredHosts.filter(
+              h => h.serviceName !== serviceName,
+            ),
+          }));
+        }),
+        AstroCallNative.onConnectionStateChanged(connection => {
+          let shouldResumeDiscovery = false;
+          set(state => {
+            let nextScreen = state.screen;
+            let recentHosts = state.recentHosts;
+            let pendingTargetHost = state.pendingTargetHost;
+            let isDiscovering = state.isDiscovering;
+
+            if (connection.role === 'CLIENT') {
+              if (connection.status === 'ROOM_JOINED') {
+                if (state.screen === 'CLIENT_CONNECT') {
+                  nextScreen = 'PRE_CALL';
+                }
+                isDiscovering = false;
+                if (pendingTargetHost) {
+                  const committed: RecentHost = {
+                    ...pendingTargetHost,
+                    hostName: connection.peerName || pendingTargetHost.hostName,
+                  };
+                  const deduped = recentHosts.filter(
+                    item => !(item.ip === committed.ip && item.port === committed.port),
+                  );
+                  recentHosts = [committed, ...deduped].slice(0, 3);
+                  pendingTargetHost = null;
+                }
+              } else if (
+                connection.status === 'DISCONNECTED' ||
+                connection.status === 'FAILED'
+              ) {
+                pendingTargetHost = null;
+                if (state.screen === 'PRE_CALL') {
+                  nextScreen = 'CLIENT_CONNECT';
+                  shouldResumeDiscovery = true;
+                } else if (
+                  state.screen === 'CLIENT_CONNECT' &&
+                  connection.status === 'FAILED'
+                ) {
+                  shouldResumeDiscovery = true;
+                }
+              }
             }
-            callStartedAtMs = null;
-            nextScreen = 'CALL_SUMMARY';
-          } else if (call.state === 'IDLE') {
-            incomingCall = null;
-            callStartedAtMs = null;
-            if (state.screen === 'VIDEO_CALL') {
-              nextScreen =
-                state.selectedRole === 'HOST'
-                  ? 'HOST_LOBBY'
-                  : state.connection.status === 'ROOM_JOINED'
-                  ? 'PRE_CALL'
-                  : 'CLIENT_CONNECT';
-            }
+
+            return {
+              connection,
+              screen: nextScreen,
+              recentHosts,
+              pendingTargetHost,
+              isDiscovering,
+            };
+          });
+
+          if (shouldResumeDiscovery) {
+            set({ isDiscovering: true });
+            AstroCallNative.startDiscovery().catch(() => {
+              set({ isDiscovering: false });
+            });
           }
+        }),
+        AstroCallNative.onIncomingCall(incomingCall => {
+          set({ incomingCall, lastError: null });
+        }),
+        AstroCallNative.onCallStateChanged(call => {
+          set(state => {
+            let nextScreen = state.screen;
+            let incomingCall = state.incomingCall;
+            let callStartedAtMs = state.callStartedAtMs;
+            let lastCallDurationSec = state.lastCallDurationSec;
 
-          return {
-            call,
-            incomingCall,
-            screen: nextScreen,
-            callStartedAtMs,
-            lastCallDurationSec,
-          };
+            if (call.state === 'IN_CALL' && callStartedAtMs == null) {
+              callStartedAtMs = Date.now();
+            }
+
+            if (
+              call.state === 'OUTGOING_RINGING' ||
+              call.state === 'CONNECTING_MEDIA' ||
+              call.state === 'IN_CALL' ||
+              call.state === 'RECONNECTING'
+            ) {
+              nextScreen = 'VIDEO_CALL';
+              incomingCall = null;
+            } else if (call.state === 'ENDED') {
+              incomingCall = null;
+              if (callStartedAtMs != null) {
+                lastCallDurationSec = Math.max(
+                  0,
+                  Math.floor((Date.now() - callStartedAtMs) / 1000),
+                );
+              } else {
+                lastCallDurationSec = 0;
+              }
+              callStartedAtMs = null;
+              nextScreen = 'CALL_SUMMARY';
+            } else if (call.state === 'IDLE') {
+              incomingCall = null;
+              callStartedAtMs = null;
+              if (state.screen === 'VIDEO_CALL') {
+                nextScreen = deriveScreenFromState(
+                  state.selectedRole,
+                  state.connection.status,
+                  'IDLE',
+                  state.screen,
+                );
+              }
+            }
+
+            return {
+              call,
+              incomingCall,
+              screen: nextScreen,
+              callStartedAtMs,
+              lastCallDurationSec,
+            };
+          });
+        }),
+        AstroCallNative.onRemoteMediaStateChanged(remoteMedia => {
+          set({ remoteMedia });
+        }),
+        AstroCallNative.onAudioRouteChanged(audio => {
+          set({ audio });
+        }),
+        AstroCallNative.onNetworkStatusChanged(network => {
+          set({ network });
+        }),
+        AstroCallNative.onCallError(lastError => {
+          set({ lastError });
+        }),
+      ];
+
+      return () => {
+        subs.forEach(s => s.remove());
+      };
+    },
+
+    enterHostMode: async () => {
+      set({ selectedRole: 'HOST', screen: 'HOST_LOBBY', lastError: null });
+      await get().startHosting();
+    },
+
+    startHosting: async () => {
+      const { deviceName, isBusy } = get();
+      if (isBusy) return;
+      set({ isBusy: true, lastError: null });
+      try {
+        const info = await AstroCallNative.startLocalServer(deviceName, 8888);
+        set({
+          server: {
+            status: 'LISTENING',
+            ip: info.ip,
+            port: info.port,
+            roomId: info.roomId,
+            hostName: info.hostName,
+            nsdRegistered: info.nsdRegistered,
+          },
         });
-      }),
-      AstroCallNative.onRemoteMediaStateChanged(remoteMedia => {
-        set({ remoteMedia });
-      }),
-      AstroCallNative.onAudioRouteChanged(audio => {
-        set({ audio });
-      }),
-      AstroCallNative.onNetworkStatusChanged(network => {
-        set({ network });
-      }),
-      AstroCallNative.onCallError(lastError => {
-        set({ lastError });
-      }),
-    ];
+      } catch (e) {
+        set({
+          lastError: {
+            code: 'E_HOST_START',
+            message: e instanceof Error ? e.message : 'Unable to start Host server',
+            recoverable: true,
+          },
+        });
+      } finally {
+        set({ isBusy: false });
+      }
+    },
 
-    return () => {
-      subs.forEach(s => s.remove());
-    };
-  },
-
-  enterHostMode: async () => {
-    set({ selectedRole: 'HOST', screen: 'HOST_LOBBY', lastError: null });
-    await get().startHosting();
-  },
-
-  startHosting: async () => {
-    const { deviceName, isBusy } = get();
-    if (isBusy) return;
-    set({ isBusy: true, lastError: null });
-    try {
-      const info = await AstroCallNative.startLocalServer(deviceName, 8888);
-      set({
-        server: {
-          status: 'LISTENING',
-          ip: info.ip,
-          port: info.port,
-          roomId: info.roomId,
-          hostName: info.hostName,
-          nsdRegistered: info.nsdRegistered,
-        },
+    stopHosting: async () => {
+      await runSafeAction('E_HOST_STOP', 'Unable to stop Host server', async () => {
+        await AstroCallNative.stopLocalServer();
+        set({
+          server: initialServer,
+          connection: initialConnection,
+          incomingCall: null,
+        });
       });
-    } catch (e) {
-      set({
-        lastError: {
-          code: 'E_HOST_START',
-          message: e instanceof Error ? e.message : 'Unable to start Host server',
-          recoverable: true,
-        },
+    },
+
+    leaveHostMode: async () => {
+      await runSafeAction('E_HOST_LEAVE', 'Unable to leave Host Studio', async () => {
+        await AstroCallNative.stopLocalServer();
+        set({
+          selectedRole: 'NONE',
+          screen: 'HOME',
+          server: initialServer,
+          connection: initialConnection,
+          incomingCall: null,
+          lastError: null,
+        });
       });
-    } finally {
-      set({ isBusy: false });
-    }
-  },
+    },
 
-  stopHosting: async () => {
-    await AstroCallNative.stopLocalServer();
-    set({
-      server: initialServer,
-      connection: initialConnection,
-      incomingCall: null,
-    });
-  },
-
-  leaveHostMode: async () => {
-    await AstroCallNative.stopLocalServer();
-    set({
-      selectedRole: 'NONE',
-      screen: 'HOME',
-      server: initialServer,
-      connection: initialConnection,
-      incomingCall: null,
-      lastError: null,
-    });
-  },
-
-  enterClientMode: async () => {
-    set({
-      selectedRole: 'CLIENT',
-      screen: 'CLIENT_CONNECT',
-      discoveredHosts: [],
-      lastError: null,
-    });
-    await get().rescanHosts();
-  },
-
-  rescanHosts: async () => {
-    set({ discoveredHosts: [], isDiscovering: true, lastError: null });
-    try {
-      await AstroCallNative.startDiscovery();
-    } catch (e) {
+    enterClientMode: async () => {
       set({
-        isDiscovering: false,
-        lastError: {
-          code: 'E_DISCOVERY',
-          message: e instanceof Error ? e.message : 'Could not start discovery',
-          recoverable: true,
-        },
+        selectedRole: 'CLIENT',
+        screen: 'CLIENT_CONNECT',
+        discoveredHosts: [],
+        lastError: null,
       });
-    }
-  },
+      await get().rescanHosts();
+    },
 
-  connectToHost: async (ip, port, roomId, hostName) => {
-    if (get().isBusy) return;
-    set({ isBusy: true, lastError: null });
-    try {
+    rescanHosts: async () => {
+      set({ discoveredHosts: [], isDiscovering: true, lastError: null });
+      try {
+        await AstroCallNative.startDiscovery();
+      } catch (e) {
+        set({
+          isDiscovering: false,
+          lastError: {
+            code: 'E_DISCOVERY',
+            message: e instanceof Error ? e.message : 'Could not start discovery',
+            recoverable: true,
+          },
+        });
+      }
+    },
+
+    connectToHost: async (ip, port, roomId, hostName) => {
+      if (get().isBusy) return;
       const cleanIp = ip.trim();
       const cleanRoom = roomId.trim().toUpperCase();
-      await AstroCallNative.connectToHost(
-        cleanIp,
-        port,
-        cleanRoom,
-        get().deviceName,
-      );
-      set(state => {
-        const nextEntry: RecentHost = {
+      set({
+        isBusy: true,
+        lastError: null,
+        pendingTargetHost: {
           hostName: hostName || cleanIp,
           ip: cleanIp,
           port,
           roomId: cleanRoom,
-        };
-        const deduped = state.recentHosts.filter(
-          item => !(item.ip === cleanIp && item.port === port),
+        },
+      });
+      try {
+        await AstroCallNative.connectToHost(
+          cleanIp,
+          port,
+          cleanRoom,
+          get().deviceName,
         );
-        return {
+        set({ isDiscovering: false });
+      } catch (e) {
+        set({
+          pendingTargetHost: null,
+          lastError: {
+            code: 'E_CONNECT',
+            message: e instanceof Error ? e.message : 'Unable to connect to Host',
+            recoverable: true,
+          },
+        });
+      } finally {
+        set({ isBusy: false });
+      }
+    },
+
+    disconnectClient: async () => {
+      await runSafeAction('E_DISCONNECT', 'Unable to disconnect cleanly', async () => {
+        await AstroCallNative.stopDiscovery();
+        await AstroCallNative.disconnectFromHost();
+        set({
+          selectedRole: 'NONE',
+          screen: 'HOME',
           isDiscovering: false,
-          recentHosts: [nextEntry, ...deduped].slice(0, 3),
-        };
+          discoveredHosts: [],
+          pendingTargetHost: null,
+          connection: initialConnection,
+          call: initialCall,
+          lastError: null,
+        });
       });
-    } catch (e) {
+    },
+
+    startVideoCall: async () => {
+      if (get().isBusy) return;
+      set({ isBusy: true, lastError: null });
+      try {
+        await AstroCallNative.startVideoCall();
+      } catch (e) {
+        set({
+          lastError: {
+            code: 'E_START_CALL',
+            message: e instanceof Error ? e.message : 'Unable to start video call',
+            recoverable: true,
+          },
+        });
+      } finally {
+        set({ isBusy: false });
+      }
+    },
+
+    acceptIncomingCall: async () => {
+      if (get().isBusy) return;
+      set({ isBusy: true, lastError: null });
+      try {
+        await AstroCallNative.acceptCall();
+      } catch (e) {
+        set({
+          lastError: {
+            code: 'E_ACCEPT_CALL',
+            message: e instanceof Error ? e.message : 'Unable to accept call',
+            recoverable: true,
+          },
+        });
+      } finally {
+        set({ isBusy: false });
+      }
+    },
+
+    rejectIncomingCall: async () => {
+      await runSafeAction('E_REJECT_CALL', 'Unable to decline call', async () => {
+        await AstroCallNative.rejectCall('USER_DECLINED');
+        set({ incomingCall: null });
+      });
+    },
+
+    cancelOutgoingCall: async () => {
+      await runSafeAction('E_CANCEL_CALL', 'Unable to cancel call', async () => {
+        await AstroCallNative.cancelCall();
+      });
+    },
+
+    endActiveCall: async () => {
+      await runSafeAction('E_END_CALL', 'Unable to end call', async () => {
+        await AstroCallNative.endCall();
+      });
+    },
+
+    switchCamera: async () => {
+      await runSafeAction('E_SWITCH_CAMERA', 'Unable to switch camera', async () => {
+        const facing = await AstroCallNative.switchCamera();
+        set(state => ({
+          call: {
+            ...state.call,
+            cameraFacing: facing === 'back' ? 'back' : 'front',
+          },
+        }));
+      });
+    },
+
+    toggleMicrophone: async () => {
+      await runSafeAction('E_TOGGLE_MIC', 'Unable to toggle microphone', async () => {
+        const enabled = await AstroCallNative.toggleMicrophone();
+        set(state => ({ call: { ...state.call, isMicEnabled: enabled } }));
+      });
+    },
+
+    toggleCamera: async () => {
+      await runSafeAction('E_TOGGLE_CAM', 'Unable to toggle camera', async () => {
+        const enabled = await AstroCallNative.toggleCamera();
+        set(state => ({ call: { ...state.call, isCameraEnabled: enabled } }));
+      });
+    },
+
+    cycleAudioRoute: async () => {
+      const { currentRoute, availableRoutes } = get().audio;
+      const routes =
+        availableRoutes.length > 0
+          ? availableRoutes
+          : (['SPEAKER', 'EARPIECE'] as AudioRoute[]);
+      const idx = routes.indexOf(currentRoute);
+      const nextRoute = routes[(idx + 1) % routes.length];
+      await get().setAudioRoute(nextRoute);
+    },
+
+    setAudioRoute: async route => {
+      await runSafeAction('E_AUDIO_ROUTE', 'Unable to change audio route', async () => {
+        await AstroCallNative.setAudioRoute(route);
+      });
+    },
+
+    dismissCallSummary: () => {
+      const { selectedRole, connection } = get();
+      const nextScreen: ActiveScreen = deriveScreenFromState(
+        selectedRole,
+        connection.status,
+        'IDLE',
+        'HOME',
+      );
       set({
-        lastError: {
-          code: 'E_CONNECT',
-          message: e instanceof Error ? e.message : 'Unable to connect to Host',
-          recoverable: true,
-        },
+        screen: nextScreen,
+        call: initialCall,
+        lastCallDurationSec: 0,
+        lastError: null,
       });
-    } finally {
-      set({ isBusy: false });
-    }
-  },
-
-  disconnectClient: async () => {
-    await AstroCallNative.stopDiscovery();
-    await AstroCallNative.disconnectFromHost();
-    set({
-      selectedRole: 'NONE',
-      screen: 'HOME',
-      isDiscovering: false,
-      discoveredHosts: [],
-      connection: initialConnection,
-      call: initialCall,
-      lastError: null,
-    });
-  },
-
-  startVideoCall: async () => {
-    if (get().isBusy) return;
-    set({ isBusy: true, lastError: null });
-    try {
-      await AstroCallNative.startVideoCall();
-    } catch (e) {
-      set({
-        lastError: {
-          code: 'E_START_CALL',
-          message: e instanceof Error ? e.message : 'Unable to start video call',
-          recoverable: true,
-        },
-      });
-    } finally {
-      set({ isBusy: false });
-    }
-  },
-
-  acceptIncomingCall: async () => {
-    if (get().isBusy) return;
-    set({ isBusy: true, lastError: null });
-    try {
-      await AstroCallNative.acceptCall();
-    } catch (e) {
-      set({
-        lastError: {
-          code: 'E_ACCEPT_CALL',
-          message: e instanceof Error ? e.message : 'Unable to accept call',
-          recoverable: true,
-        },
-      });
-    } finally {
-      set({ isBusy: false });
-    }
-  },
-
-  rejectIncomingCall: async () => {
-    await AstroCallNative.rejectCall('USER_DECLINED');
-    set({ incomingCall: null });
-  },
-
-  cancelOutgoingCall: async () => {
-    await AstroCallNative.cancelCall();
-  },
-
-  endActiveCall: async () => {
-    await AstroCallNative.endCall();
-  },
-
-  switchCamera: async () => {
-    try {
-      const facing = await AstroCallNative.switchCamera();
-      set(state => ({
-        call: {
-          ...state.call,
-          cameraFacing: facing === 'back' ? 'back' : 'front',
-        },
-      }));
-    } catch (e) {
-      set({
-        lastError: {
-          code: 'E_SWITCH_CAMERA',
-          message: e instanceof Error ? e.message : 'Unable to switch camera',
-          recoverable: true,
-        },
-      });
-    }
-  },
-
-  toggleMicrophone: async () => {
-    const enabled = await AstroCallNative.toggleMicrophone();
-    set(state => ({ call: { ...state.call, isMicEnabled: enabled } }));
-  },
-
-  toggleCamera: async () => {
-    const enabled = await AstroCallNative.toggleCamera();
-    set(state => ({ call: { ...state.call, isCameraEnabled: enabled } }));
-  },
-
-  cycleAudioRoute: async () => {
-    const { currentRoute, availableRoutes } = get().audio;
-    const routes = availableRoutes.length > 0 ? availableRoutes : (['SPEAKER', 'EARPIECE'] as AudioRoute[]);
-    const idx = routes.indexOf(currentRoute);
-    const nextRoute = routes[(idx + 1) % routes.length];
-    await get().setAudioRoute(nextRoute);
-  },
-
-  setAudioRoute: async route => {
-    await AstroCallNative.setAudioRoute(route);
-  },
-
-  dismissCallSummary: () => {
-    const { selectedRole, connection } = get();
-    const nextScreen: ActiveScreen =
-      selectedRole === 'HOST'
-        ? 'HOST_LOBBY'
-        : connection.status === 'ROOM_JOINED'
-        ? 'PRE_CALL'
-        : 'CLIENT_CONNECT';
-    set({
-      screen: nextScreen,
-      call: initialCall,
-      lastCallDurationSec: 0,
-      lastError: null,
-    });
-  },
-}));
+    },
+  };
+});

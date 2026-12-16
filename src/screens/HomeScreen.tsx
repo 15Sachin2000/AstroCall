@@ -61,6 +61,12 @@ export const HomeScreen: React.FC = () => {
               'Camera and microphone permissions enable two-way local video calls.',
             )
           }
+          accessibilityRole="button"
+          accessibilityLabel={
+            permissions.allCoreGranted
+              ? 'Camera and microphone permissions ready'
+              : 'Grant camera and microphone permissions'
+          }
           style={[
             styles.permPill,
             permissions.allCoreGranted ? styles.permOk : styles.permWarn,
@@ -82,7 +88,11 @@ export const HomeScreen: React.FC = () => {
       <NetworkBanner network={network} />
 
       {lastError ? (
-        <Pressable onPress={clearError} style={styles.errorBanner}>
+        <Pressable
+          onPress={clearError}
+          accessibilityRole="button"
+          accessibilityLabel={`Error: ${lastError.message}. Tap to dismiss`}
+          style={styles.errorBanner}>
           <Text style={styles.errorText}>{lastError.message}</Text>
           <Text style={styles.dismissText}>Dismiss</Text>
         </Pressable>
@@ -98,6 +108,8 @@ export const HomeScreen: React.FC = () => {
 
       <Pressable
         onPress={handleHostPress}
+        accessibilityRole="button"
+        accessibilityLabel="Host a Room. Let another nearby phone call you"
         style={({ pressed }) => [
           styles.modeCard,
           styles.hostCard,
@@ -113,14 +125,16 @@ export const HomeScreen: React.FC = () => {
         </View>
         <Text style={styles.modeTitle}>Host a Room</Text>
         <Text style={styles.modeDesc}>
-          Start a local WebSocket signaling server, broadcast via Android NSD,
-          and accept incoming video calls.
+          Open a local room on this phone so the other phone can find and call
+          you over Wi-Fi.
         </Text>
         <Text style={styles.modeAction}>Start Host Studio →</Text>
       </Pressable>
 
       <Pressable
         onPress={handleClientPress}
+        accessibilityRole="button"
+        accessibilityLabel="Join a Room. Find and call a nearby Host phone"
         style={({ pressed }) => [
           styles.modeCard,
           pressed && styles.cardPressed,
@@ -152,6 +166,7 @@ export const HomeScreen: React.FC = () => {
           onChangeText={setDeviceName}
           placeholder="e.g. Pixel 8 Pro"
           placeholderTextColor={Colors.textMuted}
+          accessibilityLabel="Your device display name"
           maxLength={28}
           style={styles.nameInput}
         />

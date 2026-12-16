@@ -42,12 +42,26 @@ export const CallSummaryScreen: React.FC = () => {
         </Text>
 
         {canCallAgain ? (
-          <Pressable onPress={startVideoCall} style={styles.primaryBtn}>
+          <Pressable
+            onPress={startVideoCall}
+            accessibilityRole="button"
+            accessibilityLabel="Call Again"
+            style={styles.primaryBtn}>
             <Text style={styles.primaryText}>Call Again</Text>
           </Pressable>
         ) : null}
 
-        <Pressable onPress={dismissCallSummary} style={styles.secondaryBtn}>
+        <Pressable
+          onPress={dismissCallSummary}
+          accessibilityRole="button"
+          accessibilityLabel={
+            selectedRole === 'HOST'
+              ? 'Return to Host Studio'
+              : canCallAgain
+              ? 'Back to Pre-Call'
+              : 'Find Host'
+          }
+          style={styles.secondaryBtn}>
           <Text style={styles.secondaryText}>
             {selectedRole === 'HOST'
               ? 'Return to Host Studio'

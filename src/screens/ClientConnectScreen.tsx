@@ -62,11 +62,19 @@ export const ClientConnectScreen: React.FC = () => {
         ]}
         keyboardShouldPersistTaps="handled">
         <View style={styles.topBar}>
-          <Pressable onPress={disconnectClient} style={styles.backBtn}>
+          <Pressable
+            onPress={disconnectClient}
+            accessibilityRole="button"
+            accessibilityLabel="Back to home screen"
+            style={styles.backBtn}>
             <Text style={styles.backText}>← Back</Text>
           </Pressable>
           <Text style={styles.screenTitle}>Join a Room</Text>
-          <Pressable onPress={rescanHosts} style={styles.rescanBtn}>
+          <Pressable
+            onPress={rescanHosts}
+            accessibilityRole="button"
+            accessibilityLabel="Rescan local network for Host devices"
+            style={styles.rescanBtn}>
             <Text style={styles.rescanText}>↻ Rescan</Text>
           </Pressable>
         </View>
@@ -74,7 +82,11 @@ export const ClientConnectScreen: React.FC = () => {
         <NetworkBanner network={network} />
 
         {lastError || connection.status === 'FAILED' ? (
-          <Pressable onPress={clearError} style={styles.errorCard}>
+          <Pressable
+            onPress={clearError}
+            accessibilityRole="button"
+            accessibilityLabel={`Connection error: ${lastError?.message || connection.reason || 'Unable to connect to Host.'}. Tap to dismiss`}
+            style={styles.errorCard}>
             <Text style={styles.errorText}>
               {lastError?.message ||
                 connection.reason ||
@@ -111,6 +123,9 @@ export const ClientConnectScreen: React.FC = () => {
                         host.hostName,
                       )
                     }
+                    accessibilityRole="button"
+                    accessibilityLabel={`Connect to ${host.hostName} at ${host.ip}`}
+                    accessibilityState={{ disabled: isConnecting }}
                     style={styles.connectPill}>
                     <Text style={styles.connectPillText}>
                       {isConnecting ? '...' : 'Connect'}
@@ -122,7 +137,9 @@ export const ClientConnectScreen: React.FC = () => {
           ) : (
             <View style={styles.emptyDiscovery}>
               <Text style={styles.emptyTitle}>
-                Scanning local network for Host devices...
+                {isDiscovering
+                  ? 'Scanning local network for Host devices...'
+                  : 'Discovery paused — tap Rescan or enter details below'}
               </Text>
               <Text style={styles.emptyHint}>
                 On Mobile Hotspot or routers that block mDNS, enter the IP &amp;
@@ -145,6 +162,8 @@ export const ClientConnectScreen: React.FC = () => {
                     setManualPort(String(item.port));
                     setManualRoomId(item.roomId);
                   }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Fill recent host ${item.hostName || item.ip}, room ${item.roomId}`}
                   style={styles.recentChip}>
                   <Text style={styles.recentChipText}>
                     {item.ip} · {item.roomId}
@@ -171,6 +190,8 @@ export const ClientConnectScreen: React.FC = () => {
                 {manualIp.length > 0 ? (
                   <Pressable
                     onPress={() => setManualIp('')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear IP address"
                     style={styles.clearBtn}>
                     <Text style={styles.clearBtnText}>✕</Text>
                   </Pressable>
@@ -209,6 +230,9 @@ export const ClientConnectScreen: React.FC = () => {
           <Pressable
             disabled={isConnecting}
             onPress={handleManualConnect}
+            accessibilityRole="button"
+            accessibilityLabel="Connect to Host"
+            accessibilityState={{ disabled: isConnecting }}
             style={[
               styles.primaryBtn,
               isConnecting && styles.primaryBtnDisabled,
@@ -422,7 +446,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   clearBtnText: {
-    color: Colors.textMuted,
+    color: Colors.textSecondary,
     fontSize: 13,
     fontWeight: '700',
   },

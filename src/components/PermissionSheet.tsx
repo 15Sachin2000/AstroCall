@@ -48,15 +48,25 @@ export const PermissionSheet: React.FC = () => {
 
           <Pressable
             onPress={() => requestCallPermissions(reason)}
+            accessibilityRole="button"
+            accessibilityLabel="Allow Camera and Microphone"
             style={styles.primaryBtn}>
             <Text style={styles.primaryText}>Allow Camera & Microphone</Text>
           </Pressable>
 
-          <Pressable onPress={openSettings} style={styles.secondaryBtn}>
+          <Pressable
+            onPress={openSettings}
+            accessibilityRole="button"
+            accessibilityLabel="Open App Settings"
+            style={styles.secondaryBtn}>
             <Text style={styles.secondaryText}>Open App Settings</Text>
           </Pressable>
 
-          <Pressable onPress={hidePermissionSheet} style={styles.cancelBtn}>
+          <Pressable
+            onPress={hidePermissionSheet}
+            accessibilityRole="button"
+            accessibilityLabel="Not now, close permissions prompt"
+            style={styles.cancelBtn}>
             <Text style={styles.cancelText}>Not Now</Text>
           </Pressable>
         </View>

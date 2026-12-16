@@ -25,6 +25,8 @@ export const PreCallScreen: React.FC = () => {
     };
   }, [permissions.allCoreGranted]);
 
+  const isReconnecting = connection.status === 'RECONNECTING';
+
   const handleStartCall = async () => {
     clearError();
     const ok = await requestCallPermissions(
@@ -64,36 +66,68 @@ export const PreCallScreen: React.FC = () => {
           { paddingTop: insets.top + 14, paddingBottom: insets.bottom + 24 },
         ]}>
         <View style={styles.topRow}>
-          <View style={styles.connectedPill}>
-            <View style={styles.greenDot} />
+          <View
+            style={[
+              styles.connectedPill,
+              isReconnecting && styles.reconnectingPill,
+            ]}>
+            <View
+              style={[
+                styles.greenDot,
+                isReconnecting && { backgroundColor: Colors.warning },
+              ]}
+            />
             <Text style={styles.connectedText} numberOfLines={1}>
-              Connected to {connection.peerName || 'Host'} · {connection.roomId}
+              {isReconnecting
+                ? `Reconnecting to ${connection.peerName || 'Host'}...`
+                : `Connected to ${connection.peerName || 'Host'} · ${connection.roomId}`}
             </Text>
           </View>
         </View>
 
         <View style={styles.bottomCard}>
           {lastError ? (
-            <Pressable onPress={clearError} style={styles.errBox}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss error message"
+              onPress={clearError}
+              style={styles.errBox}>
               <Text style={styles.errText}>{lastError.message}</Text>
             </Pressable>
           ) : null}
 
-          <Text style={styles.readyTitle}>Ready for Video Call</Text>
+          <Text style={styles.readyTitle}>
+            {isReconnecting ? 'Connection Interrupted' : 'Ready for Video Call'}
+          </Text>
           <Text style={styles.readySub}>
-            Direct peer-to-peer WebRTC link over {connection.peerIp || 'local Wi-Fi'}
+            {isReconnecting
+              ? 'Waiting for local Wi-Fi link to recover...'
+              : `Direct peer-to-peer WebRTC link over ${connection.peerIp || 'local Wi-Fi'}`}
           </Text>
 
           <Pressable
-            disabled={isBusy}
+            accessibilityRole="button"
+            accessibilityLabel="Start video call"
+            disabled={isBusy || isReconnecting}
             onPress={handleStartCall}
-            style={styles.callBtn}>
+            style={[
+              styles.callBtn,
+              (isBusy || isReconnecting) && styles.callBtnDisabled,
+            ]}>
             <Text style={styles.callBtnText}>
-              {isBusy ? 'Starting...' : 'Start Video Call'}
+              {isReconnecting
+                ? 'Reconnecting...'
+                : isBusy
+                ? 'Starting...'
+                : 'Start Video Call'}
             </Text>
           </Pressable>
 
-          <Pressable onPress={disconnectClient} style={styles.disconnectBtn}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Leave room"
+            onPress={disconnectClient}
+            style={styles.disconnectBtn}>
             <Text style={styles.disconnectText}>Leave Room</Text>
           </Pressable>
         </View>
@@ -149,6 +183,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.sm + 2,
   },
+  reconnectingPill: {
+    borderColor: Colors.warning,
+  },
   greenDot: {
     width: 8,
     height: 8,
@@ -195,6 +232,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: Spacing.xs,
+  },
+  callBtnDisabled: {
+    opacity: 0.45,
   },
   callBtnText: {
     color: Colors.bg,

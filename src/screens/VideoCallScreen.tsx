@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CallControlDock } from '../components/CallControlDock';
@@ -12,6 +12,80 @@ function formatTimer(totalSec: number): string {
   const s = totalSec % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
+
+interface CallStatusLabelProps {
+  peerName: string;
+  isReconnecting: boolean;
+  startedAtMs: number | null;
+  reconnectDeadlineMs?: number;
+}
+
+const CallStatusLabel: React.FC<CallStatusLabelProps> = ({
+  peerName,
+  isReconnecting,
+  startedAtMs,
+  reconnectDeadlineMs,
+}) => {
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [reconnectLeftSec, setReconnectLeftSec] = useState(25);
+
+  useEffect(() => {
+    if (isReconnecting || startedAtMs == null) {
+      setElapsedSec(0);
+      return;
+    }
+    const tick = () => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)));
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [isReconnecting, startedAtMs]);
+
+  useEffect(() => {
+    if (!isReconnecting || !reconnectDeadlineMs) return;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((reconnectDeadlineMs - Date.now()) / 1000));
+      setReconnectLeftSec(left);
+    };
+    tick();
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
+  }, [isReconnecting, reconnectDeadlineMs]);
+
+  return (
+    <Text style={styles.statusText}>
+      {isReconnecting
+        ? `Reconnecting (${reconnectLeftSec}s)`
+        : `${peerName || 'Peer'} · ${formatTimer(elapsedSec)}`}
+    </Text>
+  );
+};
+
+const ReconnectBanner: React.FC<{ deadlineMs?: number; bottomOffset: number }> = ({
+  deadlineMs,
+  bottomOffset,
+}) => {
+  const [leftSec, setLeftSec] = useState(25);
+
+  useEffect(() => {
+    if (!deadlineMs) return;
+    const tick = () => {
+      setLeftSec(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
+    };
+    tick();
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
+  }, [deadlineMs]);
+
+  return (
+    <View style={[styles.reconnectBanner, { bottom: bottomOffset }]}>
+      <Text style={styles.reconnectText}>
+        Network interrupted — restoring local P2P link ({leftSec}s)...
+      </Text>
+    </View>
+  );
+};
 
 export const VideoCallScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -28,36 +102,25 @@ export const VideoCallScreen: React.FC = () => {
 
   const [swapped, setSwapped] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
+  const [hudInteractionTick, setHudInteractionTick] = useState(0);
   const [scaleType, setScaleType] = useState<'fill' | 'fit'>('fill');
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [reconnectLeftSec, setReconnectLeftSec] = useState(25);
 
+  // Auto-hide HUD after 4 seconds of inactivity during an active call
   useEffect(() => {
-    if (call.state !== 'IN_CALL' || callStartedAtMs == null) {
-      setElapsedSec(0);
-      return;
-    }
-    const tick = () => {
-      setElapsedSec(Math.max(0, Math.floor((Date.now() - callStartedAtMs) / 1000)));
-    };
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [call.state, callStartedAtMs]);
+    if (call.state !== 'IN_CALL' || !hudVisible) return;
+    const timer = setTimeout(() => setHudVisible(false), 4000);
+    return () => clearTimeout(timer);
+  }, [call.state, hudVisible, hudInteractionTick]);
 
-  useEffect(() => {
-    if (call.state !== 'RECONNECTING' || !call.reconnectDeadlineMs) return;
-    const tick = () => {
-      const left = Math.max(
-        0,
-        Math.ceil((call.reconnectDeadlineMs! - Date.now()) / 1000),
-      );
-      setReconnectLeftSec(left);
-    };
-    tick();
-    const id = setInterval(tick, 500);
-    return () => clearInterval(id);
-  }, [call.state, call.reconnectDeadlineMs]);
+  const bumpHud = useCallback(() => {
+    setHudVisible(true);
+    setHudInteractionTick(t => t + 1);
+  }, []);
+
+  const handleSwapPip = useCallback(() => {
+    setSwapped(s => !s);
+    bumpHud();
+  }, [bumpHud]);
 
   const isRinging = call.state === 'OUTGOING_RINGING';
   const isConnecting = call.state === 'CONNECTING_MEDIA';
@@ -73,10 +136,8 @@ export const VideoCallScreen: React.FC = () => {
   const pipCameraEnabled =
     pipRole === 'local' ? call.isCameraEnabled : remoteMedia.cameraEnabled;
 
-  const mainMirror =
-    mainRole === 'local' && call.cameraFacing === 'front';
-  const pipMirror =
-    pipRole === 'local' && call.cameraFacing === 'front';
+  const mainMirror = mainRole === 'local' && call.cameraFacing === 'front';
+  const pipMirror = pipRole === 'local' && call.cameraFacing === 'front';
 
   if (isRinging || isConnecting || isIdleOrEnded) {
     return (
@@ -109,6 +170,8 @@ export const VideoCallScreen: React.FC = () => {
           </View>
 
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={isRinging ? 'Cancel outgoing call' : 'End call'}
             onPress={isRinging ? cancelOutgoingCall : endActiveCall}
             style={styles.cancelCallBtn}>
             <Text style={styles.cancelCallText}>
@@ -123,7 +186,15 @@ export const VideoCallScreen: React.FC = () => {
   return (
     <View style={styles.root}>
       <Pressable
-        onPress={() => setHudVisible(v => !v)}
+        accessibilityRole="button"
+        accessibilityLabel="Toggle call controls visibility"
+        onPress={() => {
+          setHudVisible(v => {
+            const next = !v;
+            if (next) setHudInteractionTick(t => t + 1);
+            return next;
+          });
+        }}
         style={StyleSheet.absoluteFill}>
         {mainCameraEnabled ? (
           <RtcVideoView
@@ -155,7 +226,7 @@ export const VideoCallScreen: React.FC = () => {
         label={pipRole === 'local' ? 'You' : call.peerName || 'Peer'}
         topInset={insets.top}
         bottomInset={insets.bottom}
-        onSwapPress={() => setSwapped(s => !s)}
+        onSwapPress={handleSwapPip}
       />
 
       {hudVisible || isReconnecting ? (
@@ -178,17 +249,21 @@ export const VideoCallScreen: React.FC = () => {
                   },
                 ]}
               />
-              <Text style={styles.statusText}>
-                {isReconnecting
-                  ? `Reconnecting (${reconnectLeftSec}s)`
-                  : `${call.peerName || 'Peer'} · ${formatTimer(elapsedSec)}`}
-              </Text>
+              <CallStatusLabel
+                peerName={call.peerName}
+                isReconnecting={isReconnecting}
+                startedAtMs={callStartedAtMs}
+                reconnectDeadlineMs={call.reconnectDeadlineMs}
+              />
             </View>
 
             <Pressable
-              onPress={() =>
-                setScaleType(s => (s === 'fill' ? 'fit' : 'fill'))
-              }
+              accessibilityRole="button"
+              accessibilityLabel={`Switch video scaling, currently ${scaleType}`}
+              onPress={() => {
+                setScaleType(s => (s === 'fill' ? 'fit' : 'fill'));
+                bumpHud();
+              }}
               style={styles.aspectBtn}>
               <Text style={styles.aspectText}>
                 {scaleType === 'fill' ? 'Fill' : 'Fit'}
@@ -219,15 +294,10 @@ export const VideoCallScreen: React.FC = () => {
       ) : null}
 
       {isReconnecting ? (
-        <View
-          style={[
-            styles.reconnectBanner,
-            { bottom: insets.bottom + 102 },
-          ]}>
-          <Text style={styles.reconnectText}>
-            Network interrupted — restoring local P2P link ({reconnectLeftSec}s)...
-          </Text>
-        </View>
+        <ReconnectBanner
+          deadlineMs={call.reconnectDeadlineMs}
+          bottomOffset={insets.bottom + 102}
+        />
       ) : null}
 
       {hudVisible || isReconnecting ? (
@@ -240,10 +310,22 @@ export const VideoCallScreen: React.FC = () => {
             isMicEnabled={call.isMicEnabled}
             isCameraEnabled={call.isCameraEnabled}
             audioRoute={audio.currentRoute}
-            onToggleMic={toggleMicrophone}
-            onToggleCamera={toggleCamera}
-            onSwitchCamera={switchCamera}
-            onCycleAudioRoute={cycleAudioRoute}
+            onToggleMic={() => {
+              bumpHud();
+              toggleMicrophone();
+            }}
+            onToggleCamera={() => {
+              bumpHud();
+              toggleCamera();
+            }}
+            onSwitchCamera={() => {
+              bumpHud();
+              switchCamera();
+            }}
+            onCycleAudioRoute={() => {
+              bumpHud();
+              cycleAudioRoute();
+            }}
             onEndCall={endActiveCall}
           />
         </View>

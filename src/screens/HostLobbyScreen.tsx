@@ -62,7 +62,11 @@ export const HostLobbyScreen: React.FC = () => {
         { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 28 },
       ]}>
       <View style={styles.topBar}>
-        <Pressable onPress={handleBack} style={styles.backBtn}>
+        <Pressable
+          onPress={handleBack}
+          accessibilityRole="button"
+          accessibilityLabel="Back to home screen"
+          style={styles.backBtn}>
           <Text style={styles.backText}>← Back</Text>
         </Pressable>
         <Text style={styles.screenTitle}>Host Studio</Text>
@@ -86,7 +90,11 @@ export const HostLobbyScreen: React.FC = () => {
       <NetworkBanner network={network} />
 
       {lastError ? (
-        <Pressable onPress={clearError} style={styles.errorCard}>
+        <Pressable
+          onPress={clearError}
+          accessibilityRole="button"
+          accessibilityLabel={`Error: ${lastError.message}. Tap to dismiss`}
+          style={styles.errorCard}>
           <Text style={styles.errorText}>{lastError.message}</Text>
         </Pressable>
       ) : null}
@@ -95,7 +103,11 @@ export const HostLobbyScreen: React.FC = () => {
         <View style={styles.cardHeaderRow}>
           <Text style={styles.eyebrow}>ROOM CODE</Text>
           {isListening ? (
-            <Pressable onPress={handleShareDetails} style={styles.shareBtn}>
+            <Pressable
+              onPress={handleShareDetails}
+              accessibilityRole="button"
+              accessibilityLabel="Share room IP, port, and code"
+              style={styles.shareBtn}>
               <Text style={styles.shareText}>Share Details</Text>
             </Pressable>
           ) : null}
@@ -135,9 +147,9 @@ export const HostLobbyScreen: React.FC = () => {
           <Text style={styles.nsdText}>
             {isListening
               ? server.nsdRegistered
-                ? 'Broadcasting nearby via Android NSD'
-                : 'NSD unavailable — Client can connect via IP & Room Code'
-              : 'Start server to broadcast room on local network'}
+                ? 'Discoverable on nearby Wi-Fi (Android NSD)'
+                : 'Auto-discovery unavailable — Client can connect via IP & Room Code'
+              : 'Start the room so another phone can connect'}
           </Text>
         </View>
       </View>
@@ -189,6 +201,11 @@ export const HostLobbyScreen: React.FC = () => {
       <Pressable
         disabled={isBusy}
         onPress={isListening ? stopHosting : startHosting}
+        accessibilityRole="button"
+        accessibilityLabel={
+          isListening ? 'Stop local server' : 'Start local server'
+        }
+        accessibilityState={{ disabled: isBusy }}
         style={[
           styles.toggleBtn,
           isListening ? styles.stopBtn : styles.startBtn,
@@ -322,7 +339,7 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
   },
   detailLabel: {
-    color: Colors.textMuted,
+    color: Colors.textSecondary,
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.8,

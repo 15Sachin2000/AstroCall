@@ -76,6 +76,10 @@ class LocalSignalingServer(
         return boundPort
     }
 
+    fun hasConnectedClient(): Boolean = synchronized(lock) {
+        activeClient?.isOpen == true
+    }
+
     fun send(message: SignalMessage): Boolean {
         val encoded = SignalingSerializer.encode(message)
         synchronized(lock) {

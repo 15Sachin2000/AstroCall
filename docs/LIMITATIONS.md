@@ -18,3 +18,14 @@ Per assignment requirements, `PeerConnection` is configured with `iceServers = e
 
 ## 5. Android Emulator Limitations
 - Standard Android Emulators operate behind isolated per-instance virtual NAT routers (`10.0.2.15`), preventing direct LAN mDNS multicast and host-to-host ICE packet routing between two emulators. Full two-way WebRTC video/audio call verification requires two physical Android devices on the same Wi-Fi network or Mobile Hotspot.
+
+## 6. Unencrypted Local Signaling (`ws://`) & NSD Room Code Discovery
+- Signaling traffic between Client and Host uses unencrypted `ws://` WebSocket frames over the local Wi-Fi/Hotspot LAN (while WebRTC media streams remain DTLS-SRTP encrypted). Anyone capturing LAN packets could inspect or spoof signaling JSON messages.
+- Android NSD advertises the `roomId` (`AK-XXXX`) inside TXT records so one-tap nearby discovery works automatically without typing the code. This means `roomId` guards against accidental joins and provides manual entry verification, rather than strong cryptographic access control on a shared network.
+
+## 7. Android 17 Local Network Permission & Test Signing Key
+- `android/build.gradle` sets `targetSdkVersion = 36` (`compileSdkVersion = 37`) so devices running Android 17 do not block local LAN TCP/UDP signaling and ICE traffic due to Android 17's `ACCESS_LOCAL_NETWORK` enforcement. Future SDK 37 targeting should declare and request `android.permission.ACCESS_LOCAL_NETWORK`.
+- The evaluation release APK is signed with `debug.keystore` (`signingConfigs.debug`). Production store distribution requires a dedicated release keystore and Play App Signing.
+
+## 8. Physical Two-Device Screen Recording
+- Automated unit checks (TypeScript, ESLint, Jest, Kotlin JVM tests) and single-emulator launch checks pass locally, while live two-way audio/video verification and the two-device screen recording deliverable must be captured on two physical Android phones on the same Wi-Fi or Hotspot.
