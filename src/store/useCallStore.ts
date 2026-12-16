@@ -1,5 +1,9 @@
 import { create } from 'zustand';
 import { AstroCallNative } from '../native/AstroCallNative';
+import {
+  type DeepLinkInvite,
+  parseJoinDeepLink,
+} from '../utils/deepLink';
 import type {
   AudioRoute,
   AudioRouteState,
@@ -46,6 +50,8 @@ interface CallStoreState {
   permissionSheetVisible: boolean;
   permissionSheetReason: string;
   isBusy: boolean;
+  invitePrefill: Partial<DeepLinkInvite> | null;
+  pendingInviteAfterPerm: DeepLinkInvite | null;
 
   setDeviceName: (name: string) => void;
   setScreen: (screen: ActiveScreen) => void;
@@ -67,6 +73,8 @@ interface CallStoreState {
   rescanHosts: () => Promise<void>;
   connectToHost: (ip: string, port: number, roomId: string, hostName?: string) => Promise<void>;
   disconnectClient: () => Promise<void>;
+  handleIncomingDeepLink: (rawUrl: string) => Promise<void>;
+  resumePendingInviteIfReady: () => Promise<void>;
 
   startVideoCall: () => Promise<void>;
   acceptIncomingCall: () => Promise<void>;
@@ -200,6 +208,8 @@ export const useCallStore = create<CallStoreState>((set, get) => {
     permissionSheetVisible: false,
     permissionSheetReason: '',
     isBusy: false,
+    invitePrefill: null,
+    pendingInviteAfterPerm: null,
 
     setDeviceName: name => set({ deviceName: name }),
     setScreen: screen => set({ screen }),
@@ -517,6 +527,8 @@ export const useCallStore = create<CallStoreState>((set, get) => {
         selectedRole: 'CLIENT',
         screen: 'CLIENT_CONNECT',
         discoveredHosts: [],
+        invitePrefill: null,
+        pendingInviteAfterPerm: null,
         lastError: null,
       });
       await get().rescanHosts();
@@ -584,11 +596,123 @@ export const useCallStore = create<CallStoreState>((set, get) => {
           isDiscovering: false,
           discoveredHosts: [],
           pendingTargetHost: null,
+          invitePrefill: null,
+          pendingInviteAfterPerm: null,
           connection: initialConnection,
           call: initialCall,
           lastError: null,
         });
       });
+    },
+
+    handleIncomingDeepLink: async (rawUrl: string) => {
+      const parsed = parseJoinDeepLink(rawUrl);
+      if (!parsed) return;
+
+      const state = get();
+      const inCallFlow =
+        state.call.state === 'OUTGOING_RINGING' ||
+        state.call.state === 'INCOMING_RINGING' ||
+        state.call.state === 'CONNECTING_MEDIA' ||
+        state.call.state === 'IN_CALL' ||
+        state.call.state === 'RECONNECTING' ||
+        state.incomingCall != null;
+      if (inCallFlow) {
+        set({
+          lastError: {
+            code: 'E_DEEP_LINK_BUSY',
+            message: 'End the current call before opening another invite link.',
+            recoverable: true,
+          },
+        });
+        return;
+      }
+
+      if (state.selectedRole === 'HOST' || state.server.status === 'LISTENING') {
+        await AstroCallNative.stopLocalServer().catch(() => undefined);
+        set({
+          server: initialServer,
+          incomingCall: null,
+        });
+      }
+
+      if (!parsed.valid) {
+        await AstroCallNative.stopDiscovery().catch(() => undefined);
+        set({
+          selectedRole: 'CLIENT',
+          screen: 'CLIENT_CONNECT',
+          isDiscovering: false,
+          discoveredHosts: [],
+          invitePrefill: parsed.partial,
+          pendingInviteAfterPerm: null,
+          lastError: {
+            code: 'E_DEEP_LINK_INVALID',
+            message: parsed.error,
+            recoverable: true,
+          },
+        });
+        return;
+      }
+
+      const { invite } = parsed;
+      const curConn = get().connection;
+      if (
+        curConn.status === 'ROOM_JOINED' &&
+        curConn.peerIp === invite.ip &&
+        curConn.roomId === invite.roomId
+      ) {
+        set({
+          selectedRole: 'CLIENT',
+          screen: 'PRE_CALL',
+          invitePrefill: invite,
+          pendingInviteAfterPerm: null,
+          lastError: null,
+        });
+        return;
+      }
+
+      if (curConn.status !== 'DISCONNECTED') {
+        await AstroCallNative.disconnectFromHost().catch(() => undefined);
+      }
+      await AstroCallNative.stopDiscovery().catch(() => undefined);
+
+      const perms = await AstroCallNative.checkPermissions().catch(() => get().permissions);
+      set({
+        selectedRole: 'CLIENT',
+        screen: 'CLIENT_CONNECT',
+        isDiscovering: false,
+        discoveredHosts: [],
+        invitePrefill: invite,
+        permissions: perms,
+        lastError: null,
+      });
+
+      if (!perms.allCoreGranted) {
+        set({
+          pendingInviteAfterPerm: invite,
+          permissionSheetVisible: true,
+          permissionSheetReason:
+            'Camera, microphone, and local Wi-Fi permissions are required to join this invite link.',
+        });
+        return;
+      }
+
+      set({ pendingInviteAfterPerm: null });
+      await get().connectToHost(invite.ip, invite.port, invite.roomId, invite.hostName);
+    },
+
+    resumePendingInviteIfReady: async () => {
+      const pending = get().pendingInviteAfterPerm;
+      if (!pending) return;
+      const perms = await AstroCallNative.checkPermissions().catch(() => get().permissions);
+      set({ permissions: perms });
+      if (!perms.allCoreGranted) return;
+      set({
+        pendingInviteAfterPerm: null,
+        permissionSheetVisible: false,
+        permissionSheetReason: '',
+      });
+      await get().connectToHost(pending.ip, pending.port, pending.roomId, pending.hostName);
     },
 
     startVideoCall: async () => {

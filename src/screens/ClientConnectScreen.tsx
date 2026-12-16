@@ -22,6 +22,7 @@ export const ClientConnectScreen: React.FC = () => {
   const isDiscovering = useCallStore(s => s.isDiscovering);
   const recentHosts = useCallStore(s => s.recentHosts);
   const connection = useCallStore(s => s.connection);
+  const invitePrefill = useCallStore(s => s.invitePrefill);
   const lastError = useCallStore(s => s.lastError);
   const clearError = useCallStore(s => s.clearError);
   const isBusy = useCallStore(s => s.isBusy);
@@ -52,6 +53,20 @@ export const ClientConnectScreen: React.FC = () => {
       setManualIp(network.subnetPrefix);
     }
   }, [network.subnetPrefix]);
+
+  useEffect(() => {
+    if (!invitePrefill) return;
+    if (invitePrefill.ip) {
+      didPrefillIp.current = true;
+      setManualIp(invitePrefill.ip);
+    }
+    if (invitePrefill.port) {
+      setManualPort(String(invitePrefill.port));
+    }
+    if (invitePrefill.roomId) {
+      setManualRoomId(invitePrefill.roomId);
+    }
+  }, [invitePrefill]);
 
   const isConnecting = connection.status === 'CONNECTING' || isBusy;
 

@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Alert, AppState, BackHandler, StatusBar, StyleSheet, View } from 'react-native';
+import { Alert, AppState, BackHandler, Linking, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { IncomingCallModal } from './src/components/IncomingCallModal';
 import { PermissionSheet } from './src/components/PermissionSheet';
@@ -19,10 +19,26 @@ function AppRoot() {
   const refreshNetwork = useCallStore(s => s.refreshNetwork);
   const refreshPermissions = useCallStore(s => s.refreshPermissions);
   const hidePermissionSheet = useCallStore(s => s.hidePermissionSheet);
+  const handleIncomingDeepLink = useCallStore(s => s.handleIncomingDeepLink);
+  const resumePendingInviteIfReady = useCallStore(s => s.resumePendingInviteIfReady);
 
   useEffect(() => {
     const detach = attachNativeListeners();
-    hydrateFromNative();
+    hydrateFromNative()
+      .then(() => Linking.getInitialURL())
+      .then(initialUrl => {
+        if (initialUrl) {
+          return handleIncomingDeepLink(initialUrl);
+        }
+        return undefined;
+      })
+      .catch(() => undefined);
+
+    const linkSub = Linking.addEventListener('url', ({ url }) => {
+      if (url) {
+        handleIncomingDeepLink(url).catch(() => undefined);
+      }
+    });
 
     const appStateSub = AppState.addEventListener('change', state => {
       if (state === 'active') {
@@ -31,6 +47,7 @@ function AppRoot() {
           .then(updated => {
             if (updated.allCoreGranted) {
               hidePermissionSheet();
+              resumePendingInviteIfReady().catch(() => undefined);
             }
           })
           .catch(() => undefined);
@@ -38,15 +55,18 @@ function AppRoot() {
     });
 
     return () => {
+      linkSub.remove();
       appStateSub.remove();
       detach();
     };
   }, [
     attachNativeListeners,
+    handleIncomingDeepLink,
     hidePermissionSheet,
     hydrateFromNative,
     refreshNetwork,
     refreshPermissions,
+    resumePendingInviteIfReady,
   ]);
 
   useEffect(() => {

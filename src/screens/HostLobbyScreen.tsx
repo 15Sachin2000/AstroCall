@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NetworkBanner } from '../components/NetworkBanner';
 import { useCallStore } from '../store/useCallStore';
 import { Colors, Radii, Spacing } from '../theme/tokens';
+import { buildShareInviteMessage } from '../utils/deepLink';
 
 export const HostLobbyScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -50,7 +51,12 @@ export const HostLobbyScreen: React.FC = () => {
   const handleShareDetails = () => {
     if (!isListening) return;
     Share.share({
-      message: `Join my AstroCall room\nIP: ${server.ip}\nPort: ${server.port}\nRoom Code: ${server.roomId}`,
+      message: buildShareInviteMessage({
+        ip: server.ip,
+        port: server.port,
+        roomId: server.roomId,
+        hostName: server.hostName,
+      }),
     }).catch(() => undefined);
   };
 

@@ -35,6 +35,7 @@ export function usePermissions() {
       const updated = await refreshPermissions();
       if (camGranted && micGranted && updated.allCoreGranted) {
         hidePermissionSheet();
+        useCallStore.getState().resumePendingInviteIfReady().catch(() => undefined);
         return true;
       }
 
