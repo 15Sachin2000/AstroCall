@@ -194,4 +194,49 @@ class LocalSignalingIntegrationTest {
         assertTrue(srv.hasConnectedClient())
         assertTrue(c2.isConnected())
     }
+
+    @Test
+    fun roomClosedSignalDeliveredAndSendFailsAfterStop() {
+        val connected = CountDownLatch(1)
+        val roomClosedReceived = CountDownLatch(1)
+        val receivedReason = AtomicReference("")
+
+        val srv = LocalSignalingServer(
+            hostName = "Pixel Host",
+            roomId = "AK-7K9M",
+            listener = object : LocalSignalingServer.Listener {
+                override fun onServerStarted(boundPort: Int) {}
+                override fun onServerFailed(error: String) {}
+                override fun onClientJoined(clientName: String, clientIp: String, reconnected: Boolean) {}
+                override fun onClientDisconnected(reason: String) {}
+                override fun onSignalMessage(message: SignalMessage) {}
+            },
+        )
+        server = srv
+        val boundPort = requireNotNull(srv.start(0))
+
+        val cli = LocalSignalingClient(object : LocalSignalingClient.Listener {
+            override fun onConnectedToRoom(hostName: String, roomId: String) {
+                connected.countDown()
+            }
+            override fun onJoinRejected(reason: String, message: String) {}
+            override fun onDisconnected(reason: String, unexpected: Boolean) {}
+            override fun onSignalMessage(message: SignalMessage) {
+                if (message is SignalMessage.RoomClosed) {
+                    receivedReason.set(message.reason)
+                    roomClosedReceived.countDown()
+                }
+            }
+        })
+        client = cli
+        cli.connect("127.0.0.1", boundPort, "AK-7K9M", "client-room-close", "Client Phone")
+        assertTrue(connected.await(5, TimeUnit.SECONDS))
+
+        assertTrue(srv.send(SignalMessage.RoomClosed("The host closed the room.")))
+        assertTrue(roomClosedReceived.await(5, TimeUnit.SECONDS))
+        assertEquals("The host closed the room.", receivedReason.get())
+
+        srv.stop()
+        assertFalse(srv.send(SignalMessage.SdpOffer("c1", "v=0", false)))
+    }
 }

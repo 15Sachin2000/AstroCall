@@ -394,6 +394,11 @@ class CallCoordinator private constructor(private val appContext: Context) {
         }
 
         audioManager.startOutgoingRingback()
+        CallForegroundService.start(
+            appContext,
+            "AstroCall Outgoing Call",
+            "Calling ${connectionState.peerName.ifBlank { "other phone" }}...",
+        )
         startRingTimeout(callId)
         return callId
     }
@@ -466,6 +471,9 @@ class CallCoordinator private constructor(private val appContext: Context) {
         audioManager.stopOutgoingRingback()
         sendActiveSignal(SignalMessage.CallCancel(currentCallId))
         webRtcEngine.stopLocalPreviewIfNotInCall()
+        if (role == Role.CLIENT) {
+            CallForegroundService.stop(appContext)
+        }
         synchronized(stateLock) {
             updateCallState(CallStateSnapshot(state = CallState.IDLE))
         }
@@ -821,18 +829,40 @@ class CallCoordinator private constructor(private val appContext: Context) {
             val callId = callSnapshot.callId
             if (callId.isEmpty()) return
             awaitingIceRestartOffer = false
-            sendActiveSignal(SignalMessage.SdpOffer(callId, sdp, isIceRestart))
+            val sent = sendActiveSignal(SignalMessage.SdpOffer(callId, sdp, isIceRestart))
+            if (!sent && callSnapshot.state == CallState.CONNECTING_MEDIA) {
+                cleanupCallInternal(sendSignalReason = null, endReason = "Connection lost while starting video", keepConnection = true)
+                emitError("E_WEBRTC_SIGNAL", "Lost connection while starting video.", recoverable = true)
+            }
         }
 
         override fun onLocalAnswerCreated(sdp: String) {
             val callId = callSnapshot.callId
             if (callId.isEmpty()) return
-            sendActiveSignal(SignalMessage.SdpAnswer(callId, sdp))
+            val sent = sendActiveSignal(SignalMessage.SdpAnswer(callId, sdp))
+            if (!sent && callSnapshot.state == CallState.CONNECTING_MEDIA) {
+                cleanupCallInternal(sendSignalReason = null, endReason = "Connection lost while starting video", keepConnection = true)
+                emitError("E_WEBRTC_SIGNAL", "Lost connection while starting video.", recoverable = true)
+            }
         }
 
-        override fun onWebRtcError(message: String) {
-            Log.e(TAG, "WebRTC error: $message")
-            emitError("E_WEBRTC", message, recoverable = true)
+        override fun onWebRtcError(message: String, fatal: Boolean) {
+            Log.e(TAG, "WebRTC error (fatal=$fatal): $message")
+            val activeSetup = callSnapshot.state in listOf(
+                CallState.CONNECTING_MEDIA,
+                CallState.OUTGOING_RINGING,
+                CallState.INCOMING_RINGING,
+            )
+            if (fatal && activeSetup) {
+                cleanupCallInternal(
+                    sendSignalReason = "MEDIA_INIT_FAILED",
+                    endReason = "Could not start video — $message",
+                    keepConnection = true,
+                )
+                emitError("E_WEBRTC", message, recoverable = false)
+            } else {
+                emitError("E_WEBRTC", message, recoverable = true)
+            }
         }
     }
 
@@ -894,13 +924,11 @@ class CallCoordinator private constructor(private val appContext: Context) {
                 }
                 ringTimeoutJob?.cancel()
                 audioManager.startCallAudio()
-                if (isAppInForeground) {
-                    CallForegroundService.start(
-                        appContext,
-                        "AstroCall Video Call",
-                        "In call with ${connectionState.peerName}",
-                    )
-                }
+                CallForegroundService.start(
+                    appContext,
+                    "AstroCall Video Call",
+                    "In call with ${connectionState.peerName}",
+                )
                 val prepared = webRtcEngine.prepareCallSession(
                     micEnabled = callSnapshot.isMicEnabled,
                     cameraEnabled = callSnapshot.isCameraEnabled,
@@ -921,6 +949,9 @@ class CallCoordinator private constructor(private val appContext: Context) {
                 ringTimeoutJob?.cancel()
                 audioManager.stopOutgoingRingback()
                 webRtcEngine.stopLocalPreviewIfNotInCall()
+                if (role == Role.CLIENT) {
+                    CallForegroundService.stop(appContext)
+                }
                 val text = if (msg.reason == "BUSY") "Host is busy on another call" else "Host declined the call"
                 synchronized(stateLock) {
                     updateCallState(CallStateSnapshot(state = CallState.ENDED, callId = msg.callId, peerName = connectionState.peerName, endReason = text))
@@ -1050,6 +1081,9 @@ class CallCoordinator private constructor(private val appContext: Context) {
                 sendActiveSignal(SignalMessage.CallReject(callId, "TIMEOUT"))
             }
             webRtcEngine.stopLocalPreviewIfNotInCall()
+            if (role == Role.CLIENT) {
+                CallForegroundService.stop(appContext)
+            }
             synchronized(stateLock) {
                 updateCallState(
                     CallStateSnapshot(

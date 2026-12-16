@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Local P2P WebSocket signaling runs over device LAN / Hotspot (ws://) with zero cloud servers -->
+    <!-- Local WebSocket signaling (ws://) connects directly to dynamic LAN / Hotspot IPv4 addresses (e.g. 192.168.x.x).
+         Android <domain-config> supports DNS hostnames only, not arbitrary private IPv4 literals, so base-config permits local ws://. -->
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

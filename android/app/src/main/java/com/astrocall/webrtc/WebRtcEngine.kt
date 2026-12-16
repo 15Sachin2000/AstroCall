@@ -40,7 +40,7 @@ class WebRtcEngine(
         fun onIceConnectionStateChanged(state: PeerConnection.IceConnectionState)
         fun onLocalOfferCreated(sdp: String, isIceRestart: Boolean)
         fun onLocalAnswerCreated(sdp: String)
-        fun onWebRtcError(message: String)
+        fun onWebRtcError(message: String, fatal: Boolean = false)
     }
 
     private val appContext = context.applicationContext
@@ -105,14 +105,14 @@ class WebRtcEngine(
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed preparing WebRTC call session", e)
-            listener.onWebRtcError("Failed initializing call media: ${e.message}")
+            listener.onWebRtcError("Failed initializing call media: ${e.message}", fatal = true)
             false
         }
     }
 
     fun createOffer(isIceRestart: Boolean) {
         val pc = peerConnection ?: run {
-            listener.onWebRtcError("PeerConnection unavailable for offer")
+            listener.onWebRtcError("PeerConnection unavailable for offer", fatal = true)
             return
         }
         val gen = sessionGeneration
@@ -142,7 +142,7 @@ class WebRtcEngine(
                         override fun onSetFailure(error: String?) {
                             Log.e(TAG, "Failed setting local offer: $error")
                             if (gen == sessionGeneration) {
-                                listener.onWebRtcError("Failed setting local offer: $error")
+                                listener.onWebRtcError("Failed setting local offer: $error", fatal = true)
                             }
                         }
                     }, offer)
@@ -152,7 +152,7 @@ class WebRtcEngine(
             override fun onCreateFailure(error: String?) {
                 Log.e(TAG, "Failed creating offer: $error")
                 if (gen == sessionGeneration) {
-                    listener.onWebRtcError("Failed creating offer: $error")
+                    listener.onWebRtcError("Failed creating offer: $error", fatal = true)
                 }
             }
         }, constraints)
@@ -160,7 +160,7 @@ class WebRtcEngine(
 
     fun handleRemoteOfferAndCreateAnswer(sdp: String) {
         val pc = peerConnection ?: run {
-            listener.onWebRtcError("PeerConnection unavailable for remote offer")
+            listener.onWebRtcError("PeerConnection unavailable for remote offer", fatal = true)
             return
         }
         val gen = sessionGeneration
@@ -197,7 +197,7 @@ class WebRtcEngine(
                                     override fun onSetFailure(error: String?) {
                                         Log.e(TAG, "Failed setting local answer: $error")
                                         if (gen == sessionGeneration) {
-                                            listener.onWebRtcError("Failed setting local answer: $error")
+                                            listener.onWebRtcError("Failed setting local answer: $error", fatal = true)
                                         }
                                     }
                                 }, answer)
@@ -207,7 +207,7 @@ class WebRtcEngine(
                         override fun onCreateFailure(error: String?) {
                             Log.e(TAG, "Failed creating answer: $error")
                             if (gen == sessionGeneration) {
-                                listener.onWebRtcError("Failed creating answer: $error")
+                                listener.onWebRtcError("Failed creating answer: $error", fatal = true)
                             }
                         }
                     }, answerConstraints)
@@ -217,7 +217,7 @@ class WebRtcEngine(
             override fun onSetFailure(error: String?) {
                 Log.e(TAG, "Failed applying remote offer: $error")
                 if (gen == sessionGeneration) {
-                    listener.onWebRtcError("Failed applying remote offer: $error")
+                    listener.onWebRtcError("Failed applying remote offer: $error", fatal = true)
                 }
             }
         }, remoteDesc)
@@ -242,7 +242,7 @@ class WebRtcEngine(
             override fun onSetFailure(error: String?) {
                 Log.e(TAG, "Failed applying remote answer: $error")
                 if (gen == sessionGeneration) {
-                    listener.onWebRtcError("Failed applying remote answer: $error")
+                    listener.onWebRtcError("Failed applying remote answer: $error", fatal = true)
                 }
             }
         }, remoteDesc)
