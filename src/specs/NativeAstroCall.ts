@@ -113,6 +113,7 @@ export type SystemSnapshot = Readonly<{
   remoteMicEnabled: boolean;
   remoteCameraEnabled: boolean;
   deviceModel: string;
+  recentHostsJson: string;
 }>;
 
 export interface Spec extends TurboModule {

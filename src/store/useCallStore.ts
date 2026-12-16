@@ -221,6 +221,17 @@ export const useCallStore = create<CallStoreState>((set, get) => {
         const role = snapshot.role as Role;
         const connectionStatus = snapshot.connectionStatus as ConnectionState['status'];
         const callState = snapshot.callState as CallSnapshot['state'];
+        let savedRecentHosts = get().recentHosts;
+        if (snapshot.recentHostsJson) {
+          try {
+            const parsed = JSON.parse(snapshot.recentHostsJson);
+            if (Array.isArray(parsed)) {
+              savedRecentHosts = parsed.slice(0, 3);
+            }
+          } catch {
+            // ignore malformed JSON
+          }
+        }
         const resolvedScreen = deriveScreenFromState(
           role,
           connectionStatus,
@@ -229,6 +240,7 @@ export const useCallStore = create<CallStoreState>((set, get) => {
         );
 
         set({
+          recentHosts: savedRecentHosts,
           deviceName:
             currentName === 'Android Device' && snapshot.deviceModel
               ? snapshot.deviceModel

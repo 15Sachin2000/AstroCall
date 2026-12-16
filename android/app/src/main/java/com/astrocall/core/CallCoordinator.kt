@@ -30,6 +30,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import org.webrtc.IceCandidate
 import org.webrtc.PeerConnection
 import java.util.UUID
@@ -54,6 +56,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stateLock = Any()
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val sinks = CopyOnWriteArraySet<EventSink>()
     private val clientId = UUID.randomUUID().toString()
     private val cleaningUpCall = AtomicBoolean(false)
@@ -182,6 +185,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
         putBoolean("remoteMicEnabled", remoteMediaState.micEnabled)
         putBoolean("remoteCameraEnabled", remoteMediaState.cameraEnabled)
         putString("deviceModel", Build.MODEL ?: "Android Device")
+        putString("recentHostsJson", loadRecentHostsJson())
     }
 
     // ---- HOST SERVER ----
@@ -376,6 +380,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
             throw IllegalStateException("Lost connection to Host while placing call.")
         }
 
+        audioManager.startOutgoingRingback()
         startRingTimeout(callId)
         return callId
     }
@@ -445,6 +450,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
             currentCallId = callSnapshot.callId
         }
         ringTimeoutJob?.cancel()
+        audioManager.stopOutgoingRingback()
         sendActiveSignal(SignalMessage.CallCancel(currentCallId))
         webRtcEngine.stopLocalPreviewIfNotInCall()
         synchronized(stateLock) {
@@ -591,6 +597,9 @@ class CallCoordinator private constructor(private val appContext: Context) {
                         roomId = roomId,
                     )
                 )
+            }
+            if (targetHostIp.isNotBlank()) {
+                saveRecentHost(hostName, targetHostIp, targetHostPort, roomId)
             }
             if (wasCallReconnecting && callSnapshot.callId.isNotEmpty()) {
                 Log.i(TAG, "Client signaling restored mid-call; triggering ICE restart")
@@ -869,6 +878,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
                     }
                 }
                 ringTimeoutJob?.cancel()
+                audioManager.stopOutgoingRingback()
                 webRtcEngine.stopLocalPreviewIfNotInCall()
                 val text = if (msg.reason == "BUSY") "Host is busy on another call" else "Host declined the call"
                 synchronized(stateLock) {
@@ -972,6 +982,7 @@ class CallCoordinator private constructor(private val appContext: Context) {
                 }
             }
             audioManager.stopIncomingRing()
+            audioManager.stopOutgoingRingback()
             if (role == Role.CLIENT) {
                 sendActiveSignal(SignalMessage.CallCancel(callId))
             } else {
@@ -1125,6 +1136,8 @@ class CallCoordinator private constructor(private val appContext: Context) {
                 sendActiveSignal(SignalMessage.CallEnd(activeCallId, sendSignalReason))
             }
 
+            audioManager.stopIncomingRing()
+            audioManager.stopOutgoingRingback()
             audioManager.stopCallAudio()
             webRtcEngine.disposeCallSession()
             if (role == Role.HOST && serverState.status == ServerStatus.LISTENING) {
@@ -1197,9 +1210,39 @@ class CallCoordinator private constructor(private val appContext: Context) {
         return ContextCompat.checkSelfPermission(appContext, perm) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun saveRecentHost(hostName: String, ip: String, port: Int, roomId: String) {
+        try {
+            val existing = JSONArray(loadRecentHostsJson())
+            val updated = JSONArray()
+            updated.put(
+                JSONObject().apply {
+                    put("hostName", hostName.ifBlank { ip })
+                    put("ip", ip)
+                    put("port", port)
+                    put("roomId", roomId)
+                    put("lastConnectedAt", System.currentTimeMillis())
+                }
+            )
+            for (i in 0 until existing.length()) {
+                val item = existing.optJSONObject(i) ?: continue
+                if (item.optString("ip") == ip && item.optInt("port") == port) continue
+                updated.put(item)
+                if (updated.length() >= 3) break
+            }
+            prefs.edit().putString(KEY_RECENT_HOSTS, updated.toString()).apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed saving recent host: ${e.message}")
+        }
+    }
+
+    private fun loadRecentHostsJson(): String =
+        prefs.getString(KEY_RECENT_HOSTS, "[]") ?: "[]"
+
     companion object {
         private const val TAG = "CallCoordinator"
         private const val RECONNECT_GRACE_MS = 25_000L
+        private const val PREFS_NAME = "astrocall_prefs"
+        private const val KEY_RECENT_HOSTS = "recent_hosts"
 
         @Volatile
         private var instance: CallCoordinator? = null

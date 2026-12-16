@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { AudioRoute } from '../native/types';
 import { Colors, Radii, Spacing } from '../theme/tokens';
+import { AstroIcon, type AstroIconName } from './AstroIcon';
 
 interface CallControlDockProps {
   isMicEnabled: boolean;
@@ -31,33 +32,42 @@ export const CallControlDock: React.FC<CallControlDockProps> = ({
   onCycleAudioRoute,
   onEndCall,
 }) => {
+  const audioIconName: AstroIconName =
+    audioRoute === 'SPEAKER'
+      ? 'speaker'
+      : audioRoute === 'BLUETOOTH'
+      ? 'bluetooth'
+      : audioRoute === 'WIRED'
+      ? 'wired'
+      : 'earpiece';
+
   return (
     <View style={styles.dock}>
       <ControlBtn
-        icon={isMicEnabled ? '🎤' : '🔇'}
+        icon={isMicEnabled ? 'mic' : 'mic-off'}
         label={isMicEnabled ? 'Mute' : 'Unmute'}
         accessibilityLabel={isMicEnabled ? 'Mute microphone' : 'Unmute microphone'}
         active={!isMicEnabled}
         onPress={onToggleMic}
       />
       <ControlBtn
-        icon={isCameraEnabled ? '📹' : '🚫'}
+        icon={isCameraEnabled ? 'cam' : 'cam-off'}
         label={isCameraEnabled ? 'Stop Cam' : 'Start Cam'}
         accessibilityLabel={isCameraEnabled ? 'Turn camera off' : 'Turn camera on'}
         active={!isCameraEnabled}
         onPress={onToggleCamera}
       />
       <ControlBtn
-        icon="🔄"
+        icon="flip"
         label="Flip"
         accessibilityLabel="Switch front or rear camera"
         disabled={!isCameraEnabled}
         onPress={onSwitchCamera}
       />
       <ControlBtn
-        icon={audioRoute === 'SPEAKER' ? '🔊' : audioRoute === 'BLUETOOTH' ? '🎧' : '📱'}
+        icon={audioIconName}
         label={ROUTE_SHORT[audioRoute] || 'Audio'}
-        accessibilityLabel={`Switch audio route, currently ${ROUTE_SHORT[audioRoute] || audioRoute}`}
+        accessibilityLabel={`Choose audio output, currently ${ROUTE_SHORT[audioRoute] || audioRoute}`}
         onPress={onCycleAudioRoute}
       />
       <Pressable
@@ -65,7 +75,7 @@ export const CallControlDock: React.FC<CallControlDockProps> = ({
         accessibilityLabel="End video call"
         onPress={onEndCall}
         style={styles.endBtn}>
-        <Text style={styles.endIcon}>📞</Text>
+        <AstroIcon name="hangup" size={20} color={Colors.textPrimary} />
         <Text style={styles.endLabel}>End</Text>
       </Pressable>
     </View>
@@ -73,7 +83,7 @@ export const CallControlDock: React.FC<CallControlDockProps> = ({
 };
 
 interface ControlBtnProps {
-  icon: string;
+  icon: AstroIconName;
   label: string;
   accessibilityLabel: string;
   active?: boolean;
@@ -100,7 +110,11 @@ const ControlBtn: React.FC<ControlBtnProps> = ({
       active && styles.ctrlBtnActive,
       disabled && styles.ctrlBtnDisabled,
     ]}>
-    <Text style={styles.ctrlIcon}>{icon}</Text>
+    <AstroIcon
+      name={icon}
+      size={19}
+      color={active ? Colors.bg : Colors.textPrimary}
+    />
     <Text style={[styles.ctrlLabel, active && styles.ctrlLabelActive]} numberOfLines={1}>
       {label}
     </Text>
@@ -135,9 +149,6 @@ const styles = StyleSheet.create({
   ctrlBtnDisabled: {
     opacity: 0.35,
   },
-  ctrlIcon: {
-    fontSize: 18,
-  },
   ctrlLabel: {
     color: Colors.textPrimary,
     fontSize: 10,
@@ -155,9 +166,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 6,
-  },
-  endIcon: {
-    fontSize: 18,
   },
   endLabel: {
     color: Colors.textPrimary,

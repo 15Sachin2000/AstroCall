@@ -166,7 +166,7 @@ export const ClientConnectScreen: React.FC = () => {
                   accessibilityLabel={`Fill recent host ${item.hostName || item.ip}, room ${item.roomId}`}
                   style={styles.recentChip}>
                   <Text style={styles.recentChipText}>
-                    {item.ip} · {item.roomId}
+                    {item.hostName ? `${item.hostName} · ${item.roomId}` : `${item.ip} · ${item.roomId}`}
                   </Text>
                 </Pressable>
               ))}

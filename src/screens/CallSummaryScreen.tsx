@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AstroIcon } from '../components/AstroIcon';
 import { useCallStore } from '../store/useCallStore';
 import { Colors, Radii, Spacing } from '../theme/tokens';
 
@@ -30,7 +31,7 @@ export const CallSummaryScreen: React.FC = () => {
       ]}>
       <View style={styles.card}>
         <View style={styles.iconCircle}>
-          <Text style={styles.icon}>📞</Text>
+          <AstroIcon name="phone" size={28} color={Colors.textPrimary} />
         </View>
         <Text style={styles.title}>{call.endReason || 'Call Ended'}</Text>
         <Text style={styles.subtitle}>
@@ -101,9 +102,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: Spacing.xs,
-  },
-  icon: {
-    fontSize: 28,
   },
   title: {
     color: Colors.textPrimary,

@@ -8,6 +8,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -40,6 +41,21 @@ class CallAudioManager(
 
     private var ringPlayer: MediaPlayer? = null
     private var isRinging = false
+    private var ringbackGenerator: ToneGenerator? = null
+    private var isRingbackActive = false
+    private val ringbackRunnable = object : Runnable {
+        override fun run() {
+            if (!isRingbackActive) return
+            try {
+                ringbackGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1_100)
+            } catch (e: Exception) {
+                Log.w(TAG, "Ringback tone warning: ${e.message}")
+            }
+            if (isRingbackActive) {
+                mainHandler.postDelayed(this, 3_200L)
+            }
+        }
+    }
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -138,8 +154,35 @@ class CallAudioManager(
         }
     }
 
+    fun startOutgoingRingback() {
+        stopOutgoingRingback()
+        if (audioManager.ringerMode == AudioManager.RINGER_MODE_SILENT) return
+        try {
+            ringbackGenerator = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 55)
+            isRingbackActive = true
+            mainHandler.post(ringbackRunnable)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to initialize ringback tone: ${e.message}")
+            stopOutgoingRingback()
+        }
+    }
+
+    fun stopOutgoingRingback() {
+        if (!isRingbackActive && ringbackGenerator == null) return
+        isRingbackActive = false
+        mainHandler.removeCallbacks(ringbackRunnable)
+        try {
+            ringbackGenerator?.stopTone()
+            ringbackGenerator?.release()
+        } catch (_: Exception) {
+        } finally {
+            ringbackGenerator = null
+        }
+    }
+
     fun startCallAudio() {
         stopIncomingRing()
+        stopOutgoingRingback()
         if (isCallAudioActive) return
         isCallAudioActive = true
         interrupted = false
@@ -181,6 +224,7 @@ class CallAudioManager(
 
     fun stopCallAudio() {
         stopIncomingRing()
+        stopOutgoingRingback()
         if (!isCallAudioActive) return
         isCallAudioActive = false
         interrupted = false

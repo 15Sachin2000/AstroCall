@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AstroIcon } from '../components/AstroIcon';
 import { NetworkBanner } from '../components/NetworkBanner';
 import { usePermissions } from '../hooks/usePermissions';
 import { useCallStore } from '../store/useCallStore';
@@ -117,7 +118,7 @@ export const HomeScreen: React.FC = () => {
         ]}>
         <View style={styles.modeTop}>
           <View style={[styles.modeIconWrap, { backgroundColor: Colors.primarySoft }]}>
-            <Text style={styles.modeIcon}>📡</Text>
+            <AstroIcon name="broadcast" size={22} color={Colors.primary} />
           </View>
           <View style={styles.modeBadge}>
             <Text style={styles.modeBadgeText}>DEVICE A · SERVER</Text>
@@ -141,7 +142,7 @@ export const HomeScreen: React.FC = () => {
         ]}>
         <View style={styles.modeTop}>
           <View style={[styles.modeIconWrap, { backgroundColor: Colors.successSoft }]}>
-            <Text style={styles.modeIcon}>📲</Text>
+            <AstroIcon name="join" size={22} color={Colors.success} />
           </View>
           <View style={[styles.modeBadge, { backgroundColor: Colors.successSoft }]}>
             <Text style={[styles.modeBadgeText, { color: Colors.success }]}>
@@ -280,9 +281,6 @@ const styles = StyleSheet.create({
     borderRadius: Radii.md,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  modeIcon: {
-    fontSize: 22,
   },
   modeBadge: {
     backgroundColor: Colors.primarySoft,

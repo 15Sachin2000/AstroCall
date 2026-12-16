@@ -1,11 +1,39 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AstroIcon, type AstroIconName } from '../components/AstroIcon';
 import { CallControlDock } from '../components/CallControlDock';
 import { DraggablePip } from '../components/DraggablePip';
 import { RtcVideoView } from '../native/RtcVideoView';
+import type { AudioRoute } from '../native/types';
 import { useCallStore } from '../store/useCallStore';
 import { Colors, Radii, Spacing } from '../theme/tokens';
+
+const AUDIO_ROUTE_META: Record<
+  AudioRoute,
+  { label: string; subtitle: string; icon: AstroIconName }
+> = {
+  SPEAKER: {
+    label: 'Speaker',
+    subtitle: 'Built-in loudspeaker',
+    icon: 'speaker',
+  },
+  EARPIECE: {
+    label: 'Phone Earpiece',
+    subtitle: 'Top call receiver',
+    icon: 'earpiece',
+  },
+  BLUETOOTH: {
+    label: 'Bluetooth Audio',
+    subtitle: 'Paired headset or earbuds',
+    icon: 'bluetooth',
+  },
+  WIRED: {
+    label: 'Wired Headset',
+    subtitle: '3.5mm or USB-C audio',
+    icon: 'wired',
+  },
+};
 
 function formatTimer(totalSec: number): string {
   const m = Math.floor(totalSec / 60);
@@ -98,12 +126,13 @@ export const VideoCallScreen: React.FC = () => {
   const toggleMicrophone = useCallStore(s => s.toggleMicrophone);
   const toggleCamera = useCallStore(s => s.toggleCamera);
   const switchCamera = useCallStore(s => s.switchCamera);
-  const cycleAudioRoute = useCallStore(s => s.cycleAudioRoute);
+  const setAudioRoute = useCallStore(s => s.setAudioRoute);
 
   const [swapped, setSwapped] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [hudInteractionTick, setHudInteractionTick] = useState(0);
   const [scaleType, setScaleType] = useState<'fill' | 'fit'>('fill');
+  const [audioPickerVisible, setAudioPickerVisible] = useState(false);
 
   // Auto-hide HUD after 4 seconds of inactivity during an active call
   useEffect(() => {
@@ -274,12 +303,14 @@ export const VideoCallScreen: React.FC = () => {
           <View style={styles.chipsRow}>
             {!remoteMedia.micEnabled ? (
               <View style={styles.chip}>
-                <Text style={styles.chipText}>🔇 Peer muted</Text>
+                <AstroIcon name="mic-off" size={14} color={Colors.textPrimary} />
+                <Text style={styles.chipText}>Peer muted</Text>
               </View>
             ) : null}
             {!remoteMedia.cameraEnabled ? (
               <View style={styles.chip}>
-                <Text style={styles.chipText}>📷 Peer camera off</Text>
+                <AstroIcon name="cam-off" size={14} color={Colors.textPrimary} />
+                <Text style={styles.chipText}>Peer camera off</Text>
               </View>
             ) : null}
             {audio.interruptedBySystem ? (
@@ -324,12 +355,67 @@ export const VideoCallScreen: React.FC = () => {
             }}
             onCycleAudioRoute={() => {
               bumpHud();
-              cycleAudioRoute();
+              setAudioPickerVisible(true);
             }}
             onEndCall={endActiveCall}
           />
         </View>
       ) : null}
+
+      <Modal
+        visible={audioPickerVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAudioPickerVisible(false)}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close audio output picker"
+          onPress={() => setAudioPickerVisible(false)}
+          style={styles.pickerBackdrop}>
+          <View
+            style={[
+              styles.pickerSheet,
+              { paddingBottom: insets.bottom + Spacing.lg },
+            ]}>
+            <Text style={styles.pickerTitle}>Audio Output</Text>
+            {audio.availableRoutes.map(route => {
+              const meta = AUDIO_ROUTE_META[route];
+              const selected = route === audio.currentRoute;
+              return (
+                <Pressable
+                  key={route}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={meta.label}
+                  onPress={() => {
+                    setAudioRoute(route);
+                    setAudioPickerVisible(false);
+                    bumpHud();
+                  }}
+                  style={[
+                    styles.pickerRow,
+                    selected && styles.pickerRowSelected,
+                  ]}>
+                  <View style={styles.pickerIconWrap}>
+                    <AstroIcon
+                      name={meta.icon}
+                      size={18}
+                      color={selected ? Colors.primary : Colors.textPrimary}
+                    />
+                  </View>
+                  <View style={styles.pickerTextWrap}>
+                    <Text style={styles.pickerRowLabel}>{meta.label}</Text>
+                    <Text style={styles.pickerRowSub}>{meta.subtitle}</Text>
+                  </View>
+                  {selected ? (
+                    <Text style={styles.pickerCheck}>Active</Text>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        </Pressable>
+      </Modal>
     </View>
   );
 };
@@ -472,6 +558,9 @@ const styles = StyleSheet.create({
     gap: Spacing.xs + 2,
   },
   chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     backgroundColor: Colors.hudGlass,
     borderWidth: 1,
     borderColor: Colors.hudBorder,
@@ -508,5 +597,66 @@ const styles = StyleSheet.create({
     left: Spacing.lg,
     right: Spacing.lg,
     bottom: 0,
+  },
+  pickerBackdrop: {
+    flex: 1,
+    backgroundColor: Colors.overlay,
+    justifyContent: 'flex-end',
+  },
+  pickerSheet: {
+    backgroundColor: Colors.surface,
+    borderTopLeftRadius: Radii.xl,
+    borderTopRightRadius: Radii.xl,
+    borderTopWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: Spacing.xl,
+    paddingTop: Spacing.xl,
+    gap: Spacing.sm,
+  },
+  pickerTitle: {
+    color: Colors.textPrimary,
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: Spacing.xs,
+  },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    backgroundColor: Colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radii.md,
+    padding: Spacing.md,
+  },
+  pickerRowSelected: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primarySoft,
+  },
+  pickerIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: Radii.sm,
+    backgroundColor: Colors.surfaceElevated,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  pickerTextWrap: {
+    flex: 1,
+  },
+  pickerRowLabel: {
+    color: Colors.textPrimary,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  pickerRowSub: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  pickerCheck: {
+    color: Colors.primary,
+    fontSize: 12,
+    fontWeight: '800',
   },
 });

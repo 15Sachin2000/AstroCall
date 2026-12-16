@@ -42,7 +42,9 @@ jest.mock('../src/native/AstroCallNative', () => ({
       hasActiveVpn: false,
       allLocalIps: ['192.168.1.42'],
     })),
-    getSystemSnapshot: jest.fn(async () => ({})),
+    getSystemSnapshot: jest.fn(async () => ({
+      recentHostsJson: '[]',
+    })),
     checkPermissions: jest.fn(async () => ({
       camera: 'GRANTED',
       microphone: 'GRANTED',
@@ -238,5 +240,45 @@ describe('useCallStore', () => {
     expect(call.isMicEnabled).toBe(false);
     expect(call.isCameraEnabled).toBe(false);
     expect(call.cameraFacing).toBe('back');
+  });
+
+  test('hydrateFromNative restores persisted recentHostsJson', async () => {
+    (AstroCallNative.getSystemSnapshot as jest.Mock).mockResolvedValueOnce({
+      role: 'NONE',
+      serverStatus: 'STOPPED',
+      serverIp: '',
+      serverPort: 8888,
+      roomId: '',
+      hostName: '',
+      nsdRegistered: false,
+      connectionStatus: 'DISCONNECTED',
+      peerName: '',
+      peerIp: '',
+      callState: 'IDLE',
+      callId: '',
+      isMicEnabled: true,
+      isCameraEnabled: true,
+      cameraFacing: 'front',
+      currentAudioRoute: 'SPEAKER',
+      availableAudioRoutes: ['SPEAKER', 'EARPIECE'],
+      remoteMicEnabled: true,
+      remoteCameraEnabled: true,
+      deviceModel: 'Pixel 8',
+      recentHostsJson: JSON.stringify([
+        {
+          hostName: 'Living Room Pixel',
+          ip: '192.168.1.42',
+          port: 8888,
+          roomId: 'AK-7K9M',
+          lastConnectedAt: 1700000000000,
+        },
+      ]),
+    });
+
+    await useCallStore.getState().hydrateFromNative();
+    const state = useCallStore.getState();
+    expect(state.recentHosts).toHaveLength(1);
+    expect(state.recentHosts[0].hostName).toBe('Living Room Pixel');
+    expect(state.recentHosts[0].roomId).toBe('AK-7K9M');
   });
 });
