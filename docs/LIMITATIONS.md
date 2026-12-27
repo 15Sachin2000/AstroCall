@@ -1,7 +1,7 @@
 # Known Limitations & Local Network Connectivity Notes
 
 ## 1. Local Host ICE Candidates Only (No STUN / TURN)
-Per assignment requirements, `PeerConnection` is configured with `iceServers = emptyList()`, meaning WebRTC gathers **local host ICE candidates** only:
+By design (zero external infrastructure), `PeerConnection` is configured with `iceServers = emptyList()`, meaning WebRTC gathers **local host ICE candidates** only:
 - **Same Subnet Required**: Both devices must have direct L3 IP reachability over the same local Wi-Fi network or Mobile Hotspot. Calls across separate networks, cellular-to-Wi-Fi, or symmetric NATs are intentionally unsupported without a STUN/TURN server.
 - **Public / Corporate / Hotel Wi-Fi (AP Isolation)**: Routers configured with **Client Isolation / AP Isolation** drop peer-to-peer packets between connected stations even when both appear on the same subnet. In those environments, Host signaling or ICE media connectivity will fail unless devices use a personal Mobile Hotspot or an unisolated router.
 
@@ -25,7 +25,7 @@ Per assignment requirements, `PeerConnection` is configured with `iceServers = e
 
 ## 7. Android 17 Local Network Permission & Test Signing Key
 - `android/build.gradle` sets `targetSdkVersion = 36` (`compileSdkVersion = 37`) so devices running Android 17 do not block local LAN TCP/UDP signaling and ICE traffic due to Android 17's `ACCESS_LOCAL_NETWORK` enforcement. Future SDK 37 targeting should declare and request `android.permission.ACCESS_LOCAL_NETWORK`.
-- The evaluation release APK is signed with `debug.keystore` (`signingConfigs.debug`). Production store distribution requires a dedicated release keystore and Play App Signing.
+- The preview release APK is signed with `debug.keystore` (`signingConfigs.debug`). Production store distribution requires a dedicated release keystore and Play App Signing.
 
 ## 8. Device Testing & Two-Device Screen Recording
 - Automated checks (`tsc`, `eslint`, `15` Jest unit tests, `10` Kotlin JVM tests) pass cleanly. End-to-end live two-device calling (`Host` and `Client` roles, NSD discovery + manual join, decline, background incoming notification + accept, two-way media controls, mid-call 25s Wi-Fi drop/reconnect, clean end, and room close) has been verified on **Google Pixel 7 (Android 17)** + **Realme RMX3851** over local Wi-Fi, with the synchronized recording attached to Release `v1.0.8` (`AstroCall-two-device-demo.mp4`).

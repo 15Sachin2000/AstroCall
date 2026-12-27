@@ -6,11 +6,11 @@ Both devices discover, signal, and stream audio/video directly over the **same l
 
 ---
 
-## Downloads, Live Demo & Deliverables (`v1.0.8`)
+## Downloads, Live Demo & Documentation (`v1.0.8`)
 
 | Artifact / Resource | Link | Details |
 | :--- | :--- | :--- |
-| **Android Release APK** | [Download `AstroCall-release.apk` (`v1.0.8`)](https://github.com/15Sachin2000/AstroCall/releases/download/v1.0.8/AstroCall-release.apk) | `arm64-v8a` release build (`targetSdkVersion` 36, `compileSdk` 37, debug-signed for evaluation) |
+| **Android Release APK** | [Download `AstroCall-release.apk` (`v1.0.8`)](https://github.com/15Sachin2000/AstroCall/releases/download/v1.0.8/AstroCall-release.apk) | `arm64-v8a` release build (`targetSdkVersion` 36, `compileSdk` 37, debug-signed for sideload testing) |
 | **Two-Device Demo Video** | [Watch / Download `AstroCall-two-device-demo.mp4`](https://github.com/15Sachin2000/AstroCall/releases/download/v1.0.8/AstroCall-two-device-demo.mp4) | Synchronized side-by-side recording on **Google Pixel 7 (Host)** + **Realme RMX3851 (Client)** with voiceover (`1920x1080`, `3:10`) |
 | **GitHub Release Page** | [`v1.0.8` Release Notes & Assets](https://github.com/15Sachin2000/AstroCall/releases/tag/v1.0.8) | Latest release tag with APK + demo video |
 | **Invite Link Handoff Page** | [Clickable HTTPS Invite Page (`docs/join`)](https://15sachin2000.github.io/AstroCall/join/) | Opens installed AstroCall via Android Intent/App Link or falls back to APK download |
@@ -59,19 +59,19 @@ Both devices discover, signal, and stream audio/video directly over the **same l
 
 ---
 
-## Assignment Requirements & Verification Checklist
+## Architecture & Verification Checklist
 
-| Deliverable / Requirement | Status | Notes |
+| Component / Artifact | Status | Notes |
 | :--- | :--- | :--- |
-| React Native source (`TypeScript`, `New Architecture`) | Met | `App.tsx`, `src/screens/`, `src/store/useCallStore.ts`, `src/specs/`, `src/utils/deepLink.ts` |
-| Native Android implementation (`Kotlin`) | Met | `android/app/src/main/java/com/astrocall/` (`core`, `signaling`, `webrtc`, `discovery`, `audio`, `service`, `bridge`) |
-| `README.md` with setup, screenshots & testing notes | Met | This document |
-| Architecture & signaling flow diagrams | Met | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) |
-| Dependencies list | Met | Table below (matches `package.json` and Gradle versions) |
-| Working installable APK (`release` artifact) | Met | [`AstroCall-release.apk` (`v1.0.8`)](https://github.com/15Sachin2000/AstroCall/releases/tag/v1.0.8) |
-| Two-device video call screen recording | Met | [`AstroCall-two-device-demo.mp4`](https://github.com/15Sachin2000/AstroCall/releases/download/v1.0.8/AstroCall-two-device-demo.mp4) (Pixel 7 + RMX3851) |
-| Connection, lifecycle & cleanup explanation | Met | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) |
-| Known limitations & connectivity notes | Met | [`docs/LIMITATIONS.md`](./docs/LIMITATIONS.md) |
+| React Native source (`TypeScript`, `New Architecture`) | Done | `App.tsx`, `src/screens/`, `src/store/useCallStore.ts`, `src/specs/`, `src/utils/deepLink.ts` |
+| Native Android implementation (`Kotlin`) | Done | `android/app/src/main/java/com/astrocall/` (`core`, `signaling`, `webrtc`, `discovery`, `audio`, `service`, `bridge`) |
+| `README.md` with setup, screenshots & testing notes | Done | This document |
+| Architecture & signaling flow diagrams | Done | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) |
+| Dependencies list | Done | Table below (matches `package.json` and Gradle versions) |
+| Working installable APK (`release` artifact) | Done | [`AstroCall-release.apk` (`v1.0.8`)](https://github.com/15Sachin2000/AstroCall/releases/tag/v1.0.8) |
+| Two-device video call screen recording | Done | [`AstroCall-two-device-demo.mp4`](https://github.com/15Sachin2000/AstroCall/releases/download/v1.0.8/AstroCall-two-device-demo.mp4) (Pixel 7 + RMX3851) |
+| Connection, lifecycle & cleanup explanation | Done | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) |
+| Known limitations & connectivity notes | Done | [`docs/LIMITATIONS.md`](./docs/LIMITATIONS.md) |
 
 ### Verified Two-Device Scenarios (Google Pixel 7 + Realme RMX3851)
 Demonstrated in [`AstroCall-two-device-demo.mp4`](https://github.com/15Sachin2000/AstroCall/releases/download/v1.0.8/AstroCall-two-device-demo.mp4):
